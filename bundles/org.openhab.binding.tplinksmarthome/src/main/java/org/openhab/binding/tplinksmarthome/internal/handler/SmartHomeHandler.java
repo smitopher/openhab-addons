@@ -37,8 +37,8 @@ import org.openhab.binding.tplinksmarthome.internal.UnsupportedProtocolException
 import org.openhab.binding.tplinksmarthome.internal.device.BulbDevice;
 import org.openhab.binding.tplinksmarthome.internal.device.DeviceState;
 import org.openhab.binding.tplinksmarthome.internal.device.SmartHomeDevice;
-import org.openhab.binding.tplinksmarthome.internal.klap.KlapAuthenticationException;
 import org.openhab.binding.tplinksmarthome.internal.klap.TPLinkCredentials;
+import org.openhab.binding.tplinksmarthome.internal.transport.TransportAuthenticationException;
 import org.openhab.core.cache.ExpiringCache;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.library.types.QuantityType;
@@ -150,7 +150,7 @@ public class SmartHomeHandler extends BaseThingHandler {
             } else {
                 logger.debug("Command {} is not supported for channel: {}", command, channelUid.getId());
             }
-        } catch (final KlapAuthenticationException | UnsupportedProtocolException e) {
+        } catch (final TransportAuthenticationException | UnsupportedProtocolException e) {
             updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
         } catch (final IOException e) {
             updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
@@ -295,7 +295,7 @@ public class SmartHomeHandler extends BaseThingHandler {
                 // dispose() cancelled this refresh, so don't retry or change the status of the next initialization
                 Thread.currentThread().interrupt();
                 return null;
-            } catch (final KlapAuthenticationException | UnsupportedProtocolException e) {
+            } catch (final TransportAuthenticationException | UnsupportedProtocolException e) {
                 loginRetryAt = System.currentTimeMillis()
                         + TimeUnit.SECONDS.toMillis(Math.max(1, configuration.refresh));
                 updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
