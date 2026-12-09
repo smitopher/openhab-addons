@@ -365,6 +365,7 @@ class LeapBridgeHandlerTest {
         assertTrue(sent.contains(Request.subscribeAwayStatus()));
         assertTrue(sent.contains(Request.subscribeDeviceStatus()));
         assertTrue(sent.contains(Request.getDeviceStatuses()));
+        assertTrue(sent.contains(Request.getVirtualButtons()));
     }
 
     /**
@@ -620,6 +621,33 @@ class LeapBridgeHandlerTest {
         assertEquals(Request.getAreaStatuses(),
                 String.valueOf(new GroupCommand(LutronOperation.QUERY, 547, GroupCommand.ACTION_GROUPSTATE, null)
                         .leapCommand(handler, null)));
+    }
+
+    private static final String VIRTUAL_BUTTONS = """
+            {"CommuniqueType":"ReadResponse","Header":{"MessageBodyType":"MultipleVirtualButtonDefinition",\
+            "StatusCode":"200 OK","Url":"/virtualbutton"},"Body":{"VirtualButtons":[\
+            {"href":"/virtualbutton/1","Name":"Movie Time","ButtonNumber":0,"IsProgrammed":true},\
+            {"href":"/virtualbutton/2","Name":"Button 2","ButtonNumber":1,"IsProgrammed":false},\
+            {"href":"/virtualbutton/3","ButtonNumber":2,"IsProgrammed":true}]}}\
+            """;
+
+    @Test
+    void programmedVirtualButtonsNameTheirScenes() {
+        VirtualKeypadHandler virtualKeypad = mock(VirtualKeypadHandler.class);
+        when(virtualKeypad.getIntegrationId()).thenReturn(1);
+        handler.childHandlerInitialized(virtualKeypad, mock(Thing.class));
+        LeapMessageParser parser = new LeapMessageParser(handler);
+
+        parser.handleMessage(VIRTUAL_BUTTONS);
+
+        assertEquals("Movie Time", handler.getSceneName(1));
+        assertNull(handler.getSceneName(2));
+        assertNull(handler.getSceneName(3));
+        verify(virtualKeypad).sceneNamesChanged();
+
+        // The same names again on a reconnect leave the virtual keypad alone
+        parser.handleMessage(VIRTUAL_BUTTONS);
+        verify(virtualKeypad, times(1)).sceneNamesChanged();
     }
 
     private static String ccoLevel(String level) {
