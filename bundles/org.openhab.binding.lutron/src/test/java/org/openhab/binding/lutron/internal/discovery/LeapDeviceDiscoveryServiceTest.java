@@ -29,6 +29,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.openhab.binding.lutron.internal.handler.LeapBridgeHandler;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Device;
+import org.openhab.binding.lutron.internal.protocol.leap.dto.Zone;
 import org.openhab.core.config.discovery.DiscoveryListener;
 import org.openhab.core.config.discovery.DiscoveryResult;
 import org.openhab.core.thing.Bridge;
@@ -63,7 +64,7 @@ class LeapDeviceDiscoveryServiceTest {
             "PowPakSwitch, switch,", "SunnataSwitch, switch,", "TempInWallPaddleSwitch, switch,",
             "SerenaEssentialsRollerShade, shade,", "TriathlonEssentialsRollerShade, shade,",
             "PalladiomWireFreeShade, shade,", "HWQSProcessor, virtualkeypad, Other",
-            "AthenaProcessor, virtualkeypad, Other" })
+            "AthenaProcessor, virtualkeypad, Other", "PowPak0-10V, dimmer,", "RightDrawDrape, shade," })
     void deviceTypeIsDiscoveredAs(String deviceType, String thingType, @Nullable String model) {
         DiscoveryResult result = discover(deviceType);
 
@@ -79,6 +80,35 @@ class LeapDeviceDiscoveryServiceTest {
 
         // Results are delivered in order, so the Pico result arriving alone shows the sensor was skipped
         assertEquals("pico", discover("Pico3Button").getThingTypeUID().getId());
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "Dimmed, dimmer", "Switched, switch", "FanSpeed, fan", "Shade, shade", "OpenCloseStop, shade" })
+    void zoneIsDiscoveredByControlType(String controlType, String thingType) {
+        service.processZoneDefinitions(List.of(zone(1361, controlType)), Map.of(547, "Primary Bath"));
+
+        ArgumentCaptor<DiscoveryResult> result = ArgumentCaptor.forClass(DiscoveryResult.class);
+        verify(listener, timeout(5_000)).thingDiscovered(any(), result.capture());
+        assertEquals(thingType, result.getValue().getThingTypeUID().getId());
+        assertEquals("1361", result.getValue().getThingUID().getId());
+        assertEquals("Primary Bath - Vanities", result.getValue().getLabel());
+        assertEquals(1361, result.getValue().getProperties().get("integrationId"));
+    }
+
+    @Test
+    void zoneOfUnknownControlTypeIsNotDiscovered() {
+        service.processZoneDefinitions(List.of(zone(1393, "Unknown"), zone(1361, "Dimmed")), Map.of());
+
+        ArgumentCaptor<DiscoveryResult> result = ArgumentCaptor.forClass(DiscoveryResult.class);
+        verify(listener, timeout(5_000)).thingDiscovered(any(), result.capture());
+        assertEquals("1361", result.getValue().getThingUID().getId());
+        assertEquals("Vanities", result.getValue().getLabel());
+    }
+
+    static Zone zone(int id, String controlType) {
+        return Objects.requireNonNull(new Gson().fromJson("""
+                {"href":"/zone/%d","Name":"Vanities","ControlType":"%s","Category":{"Type":"","IsLight":true},\
+                "AssociatedArea":{"href":"/area/547"},"SortOrder":0}""".formatted(id, controlType), Zone.class));
     }
 
     private DiscoveryResult discover(String deviceType) {

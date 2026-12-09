@@ -77,6 +77,7 @@ import org.openhab.binding.lutron.internal.protocol.leap.dto.Device;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.DeviceStatus;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.OccupancyGroup;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Project;
+import org.openhab.binding.lutron.internal.protocol.leap.dto.Zone;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.ZoneExpanded;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.ZoneStatus;
 import org.openhab.binding.lutron.internal.protocol.lip.LutronCommandType;
@@ -103,7 +104,7 @@ import org.slf4j.LoggerFactory;
  *
  * @author Bob Adair - Initial contribution
  * @author Cody Cutrer - Automatic connection recovery
- * @author Christopher Smith - Smart Away and battery status
+ * @author Christopher Smith - Smart Away, battery status and processor zones
  */
 @NonNullByDefault
 public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessageParserCallbacks {
@@ -154,6 +155,9 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     private final Map<Integer, Integer> zoneToDevice = new HashMap<>();
     private final Map<Integer, Integer> deviceToZone = new HashMap<>();
     private final Object zoneMapsLock = new Object();
+    // Zones of a processor by ID, read per area. Processors number devices and zones from one sequence, so a zone that
+    // no device claims, such as a panel load or a Ketra lamp, is addressed by its zone ID. Guarded by zoneMapsLock.
+    private final Map<Integer, Zone> processorZones = new HashMap<>();
 
     private final Object zoneIdToNameLock = new Object();
     private final Map<Integer, String> zoneIdToName = new HashMap<>();
@@ -738,6 +742,7 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         if (discoveryService != null) {
             discoveryService.processDeviceDefinitions(deviceList, zoneIdToName, areaIdToName);
         }
+        discoverUnclaimedZones();
     }
 
     @Override
@@ -770,6 +775,57 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         if (discoveryService != null) {
             discoveryService.setAreas(areaList);
         }
+
+        if (isProcessor) {
+            for (Area area : areaList) {
+                int areaId = area.getArea();
+                if (areaId > 0) {
+                    sendCommand(new LeapCommand(Request.getAssociatedZones(areaId)));
+                }
+            }
+        }
+    }
+
+    @Override
+    public void handleMultipleZoneDefinition(List<Zone> zones) {
+        List<Integer> unclaimedZones = new ArrayList<>();
+        synchronized (zoneMapsLock) {
+            for (Zone zone : zones) {
+                int zoneId = zone.getZone();
+                if (zoneId > 0 && processorZones.put(zoneId, zone) == null && !zoneToDevice.containsKey(zoneId)) {
+                    unclaimedZones.add(zoneId);
+                }
+            }
+        }
+        // The status of these zones arrived before they could be mapped, and their Things' queries were dropped
+        for (int zoneId : unclaimedZones) {
+            sendCommand(new LeapCommand(Request.getZoneStatus(zoneId)));
+        }
+        if (deviceDataLoaded) {
+            discoverUnclaimedZones();
+        }
+    }
+
+    /**
+     * Proposes the processor zones that no device claims. Zones are only proposed after the device list is complete,
+     * so that a zone of a discovered device is not proposed a second time.
+     */
+    private void discoverUnclaimedZones() {
+        LeapDeviceDiscoveryService discoveryService = this.discoveryService;
+        if (discoveryService == null) {
+            return;
+        }
+        List<Zone> unclaimed = new ArrayList<>();
+        synchronized (zoneMapsLock) {
+            for (Entry<Integer, Zone> entry : processorZones.entrySet()) {
+                if (!zoneToDevice.containsKey(entry.getKey())) {
+                    unclaimed.add(entry.getValue());
+                }
+            }
+        }
+        if (!unclaimed.isEmpty()) {
+            discoveryService.processZoneDefinitions(unclaimed, areaIdToName);
+        }
     }
 
     @Override
@@ -783,6 +839,10 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     @Override
     public void handleProjectDefinition(Project project) {
         isProcessor = PROCESSOR_PROJECTS.contains(project.productType);
+        // Read the zones of the areas again on each connection, so that zones removed from the project are dropped
+        synchronized (zoneMapsLock) {
+            processorZones.clear();
+        }
 
         if (project.masterDeviceList.devices.length > 0 && project.masterDeviceList.devices[0].href != null) {
             sendCommand(new LeapCommand(Request.getDevices(true)));
@@ -979,7 +1039,11 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
 
     private @Nullable Integer zoneToDevice(int zone) {
         synchronized (zoneMapsLock) {
-            return zoneToDevice.get(zone);
+            Integer device = zoneToDevice.get(zone);
+            if (device == null && processorZones.containsKey(zone) && !deviceToZone.containsKey(zone)) {
+                return zone;
+            }
+            return device;
         }
     }
 
@@ -988,7 +1052,11 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
             return null;
         }
         synchronized (zoneMapsLock) {
-            return deviceToZone.get(device);
+            Integer zone = deviceToZone.get(device);
+            if (zone == null && processorZones.containsKey(device) && !zoneToDevice.containsKey(device)) {
+                return device;
+            }
+            return zone;
         }
     }
 

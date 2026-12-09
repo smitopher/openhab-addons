@@ -54,12 +54,18 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.openhab.binding.lutron.internal.config.LeapBridgeConfig;
+import org.openhab.binding.lutron.internal.discovery.LeapDeviceDiscoveryService;
 import org.openhab.binding.lutron.internal.protocol.DeviceCommand;
+import org.openhab.binding.lutron.internal.protocol.OutputCommand;
 import org.openhab.binding.lutron.internal.protocol.leap.LeapCommand;
 import org.openhab.binding.lutron.internal.protocol.leap.LeapMessageParser;
 import org.openhab.binding.lutron.internal.protocol.leap.Request;
+import org.openhab.binding.lutron.internal.protocol.leap.dto.Zone;
 import org.openhab.binding.lutron.internal.protocol.lip.LutronCommandType;
+import org.openhab.binding.lutron.internal.protocol.lip.LutronOperation;
+import org.openhab.binding.lutron.internal.protocol.lip.TargetType;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StringType;
@@ -77,7 +83,7 @@ import org.openhab.core.types.RefreshType;
  * Tests connection recovery through the LEAP handler lifecycle.
  *
  * @author Cody Cutrer - Initial contribution
- * @author Christopher Smith - Button group mapping, processor detection, Smart Away and battery tests
+ * @author Christopher Smith - Button group mapping, processor detection, Smart Away, battery and zone tests
  */
 @NonNullByDefault
 @Timeout(20)
@@ -370,6 +376,100 @@ class LeapBridgeHandlerTest {
             sent.add(request);
         } while (!Request.subscribeOccupancyGroupStatus().equals(sent.get(sent.size() - 1)));
         return sent;
+    }
+
+    private static final String PROCESSOR_ZONES = """
+            {"CommuniqueType":"ReadResponse","Header":{"MessageBodyType":"MultipleZoneDefinition",\
+            "StatusCode":"200 OK","Url":"/area/547/associatedzone"},"Body":{"Zones":[\
+            {"href":"/zone/1361","Name":"Vanities","ControlType":"Dimmed","AssociatedArea":{"href":"/area/547"}},\
+            {"href":"/zone/1377","Name":"Shower","ControlType":"Dimmed","AssociatedArea":{"href":"/area/547"}}]}}
+            """;
+    private static final String PROCESSOR_DEVICES = """
+            {"CommuniqueType":"ReadResponse","Header":{"MessageBodyType":"MultipleDeviceDefinition",\
+            "StatusCode":"200 OK","Url":"/device"},"Body":{"Devices":[\
+            {"href":"/device/1354","DeviceType":"SunnataDimmer","LocalZones":[{"href":"/zone/1377"}]}]}}
+            """;
+
+    @Test
+    void processorZoneWithoutDeviceIsAddressedByItsZone() throws Exception {
+        LeapDeviceDiscoveryService discovery = mock(LeapDeviceDiscoveryService.class);
+        handler.setDiscoveryService(discovery);
+        BlockingQueue<String> requests = new LinkedBlockingQueue<>();
+        PipedOutputStream hub = addConnection(false, recordRequests(requests));
+        handler.initialize();
+        LutronHandler panelLoad = mock(LutronHandler.class);
+        when(panelLoad.getIntegrationId()).thenReturn(1361);
+        handler.childHandlerInitialized(panelLoad, mock(Thing.class));
+        LutronHandler dimmer = mock(LutronHandler.class);
+        when(dimmer.getIntegrationId()).thenReturn(1354);
+        handler.childHandlerInitialized(dimmer, mock(Thing.class));
+        assertStatus(ThingStatus.OFFLINE, ThingStatusDetail.NONE);
+        nextTask(0, TimeUnit.MINUTES).command().run();
+        awaitRequest(requests, Request.getProject());
+
+        hub.write((PROCESSOR_ZONES + PROCESSOR_DEVICES).getBytes(StandardCharsets.UTF_8));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Zone>> zones = ArgumentCaptor.forClass(List.class);
+        verify(discovery, timeout(5_000)).processZoneDefinitions(zones.capture(), any());
+        assertEquals(List.of(1361), zones.getValue().stream().map(Zone::getZone).toList());
+
+        handler.sendCommand(new OutputCommand(TargetType.DIMMER, LutronOperation.EXECUTE, 1361,
+                OutputCommand.ACTION_ZONELEVEL, 50, null, null));
+        awaitRequest(requests, Request.goToLevel(1361, 50));
+        handler.sendCommand(new OutputCommand(TargetType.DIMMER, LutronOperation.EXECUTE, 1354,
+                OutputCommand.ACTION_ZONELEVEL, 30, null, null));
+        awaitRequest(requests, Request.goToLevel(1377, 30));
+
+        hub.write(zoneLevel(1361, 40).getBytes(StandardCharsets.UTF_8));
+        hub.write(zoneLevel(1377, 20).getBytes(StandardCharsets.UTF_8));
+        verify(panelLoad, timeout(5_000)).handleUpdate(LutronCommandType.OUTPUT, "1", "40");
+        verify(dimmer, timeout(5_000)).handleUpdate(LutronCommandType.OUTPUT, "1", "20");
+    }
+
+    @Test
+    void zoneThatNoDeviceClaimsIsReadAgainOnceItIsKnown() throws Exception {
+        BlockingQueue<String> requests = new LinkedBlockingQueue<>();
+        PipedOutputStream hub = addConnection(false, recordRequests(requests));
+        handler.initialize();
+        assertStatus(ThingStatus.OFFLINE, ThingStatusDetail.NONE);
+        nextTask(0, TimeUnit.MINUTES).command().run();
+        awaitRequest(requests, Request.getProject());
+
+        hub.write((PROCESSOR_DEVICES + PROCESSOR_ZONES).getBytes(StandardCharsets.UTF_8));
+        awaitRequest(requests, Request.getZoneStatus(1361));
+        handler.handleCommand(new ChannelUID(bridge.getUID(), "command"), new StringType("marker"));
+
+        assertEquals("marker", requests.poll(5, TimeUnit.SECONDS));
+    }
+
+    private static String zoneLevel(int zone, int level) {
+        return """
+                {"CommuniqueType":"ReadResponse","Header":{"MessageBodyType":"OneZoneStatus","StatusCode":"200 OK"},\
+                "Body":{"ZoneStatus":{"href":"/zone/%d/status","Level":%d,"Zone":{"href":"/zone/%d"}}}}
+                """.formatted(zone, level, zone);
+    }
+
+    @Test
+    void processorReadsTheZonesOfEveryArea() throws Exception {
+        BlockingQueue<String> requests = new LinkedBlockingQueue<>();
+        PipedOutputStream hub = addConnection(false, recordRequests(requests));
+        handler.initialize();
+        assertStatus(ThingStatus.OFFLINE, ThingStatusDetail.NONE);
+        nextTask(0, TimeUnit.MINUTES).command().run();
+        awaitRequest(requests, Request.getProject());
+        hub.write(PROJECT_RESPONSE.replace("Lutron Caseta Project", "Lutron RadioRA 3 Project")
+                .getBytes(StandardCharsets.UTF_8));
+        requestsForProject(requests);
+
+        hub.write("""
+                {"CommuniqueType":"ReadResponse","Header":{"MessageBodyType":"MultipleAreaDefinition",\
+                "StatusCode":"200 OK","Url":"/area"},"Body":{"Areas":[{"href":"/area/3","Name":"Home"},\
+                {"href":"/area/547","Name":"Primary Bath"}]}}
+                """.getBytes(StandardCharsets.UTF_8));
+
+        awaitRequest(requests, Request.getAssociatedZones(3));
+        awaitRequest(requests, Request.getAssociatedZones(547));
     }
 
     @Test
