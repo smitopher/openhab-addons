@@ -757,73 +757,73 @@ Thing sysvar qsstate [ integrationId=80 ]
 
 The following is a summary of channels for all RadioRA 2 binding things:
 
-| Thing               | Channel           | Item Type     | Description                                  |
-|---------------------|-------------------|---------------|--------------------------------------------- |
-| dimmer              | lightlevel        | Dimmer        | Increase/decrease the light level            |
-| switch              | switchstatus      | Switch        | On/off status of the switch                  |
-| fan                 | fanspeed          | String        | Set/get fan speed using string options       |
-| fan                 | fanlevel          | Dimmer        | Set/get fan speed using a dimmer channel     |
-| tunablelight        | lightlevel        | Dimmer        | Increase/decrease the light level            |
-| tunablelight        | color             | Color         | Color of the light (not for WhiteTune)       |
-| tunablelight        | colortemperature  | Number:Temperature | Color temperature of the light          |
-| tunablelight        | warmdim           | Switch        | Warm dim on/off                              |
-| occupancysensor     | occupancystatus   | Switch        | Occupancy sensor status                      |
-| ogroup              | groupstate        | String        | Occupancy group status                       |
-| cco                 | switchstatus      | Switch        | On/off status of the CCO                     |
-| keypads (physical)  | button*           | Trigger       | Keypad button events (PRESSED/RELEASED/LONG_PRESSED/DOUBLE_PRESSED) |
-| leapkeypad          | led*              | Switch        | LED indicator for the associated button      |
-| virtualkeypad       | button*           | Switch        | Virtual keypad button                        |
-| pico (leapbridge)   | lowBattery        | Switch        | ON when the battery is low                   |
-| keypads(except pico)| led*              | Switch        | LED indicator for the associated button      |
-| vcrx                | cci*              | Contact       | Contact closure input on/off status          |
-| shade               | shadelevel        | Rollershutter | Level of the shade (100% = full open)        |
-| blind               | blindliftlevel    | Rollershutter | Level of the blind (100% = full open)        |
-| blind               | blindtiltlevel    | Rollershutter | Tilt of the blind slats                      |
-| greenmode           | step              | Number        | Get/set active green mode step number        |
-| timeclock           | clockmode         | Number        | Get/set active clock mode index number       |
-| timeclock           | sunrise           | DateTime      | Get the timeclock's sunrise time             |
-| timeclock           | sunset            | DateTime      | Get the timeclock's sunset time              |
-| timeclock           | execevent         | Number        | Execute event or monitor events executed     |
-| timeclock           | enableevent       | Number        | Enable event or monitor events enabled       |
-| timeclock           | disableevent      | Number        | Disable event or monitor events disabled     |
-| sysvar              | varstate          | Number        | Get/set system state variable value          |
-| leapbridge          | smartAway         | Switch        | Smart Away mode (Caseta Smart Bridge only)   |
+| Thing                | Channel          | Item Type          | Description                                                         |
+|----------------------|------------------|--------------------|---------------------------------------------------------------------|
+| dimmer               | lightlevel       | Dimmer             | Increase/decrease the light level                                   |
+| switch               | switchstatus     | Switch             | On/off status of the switch                                         |
+| fan                  | fanspeed         | String             | Set/get fan speed using string options                              |
+| fan                  | fanlevel         | Dimmer             | Set/get fan speed using a dimmer channel                            |
+| tunablelight         | lightlevel       | Dimmer             | Increase/decrease the light level                                   |
+| tunablelight         | color            | Color              | Color of the light (not for WhiteTune)                              |
+| tunablelight         | colortemperature | Number:Temperature | Color temperature of the light                                      |
+| tunablelight         | warmdim          | Switch             | Warm dim on/off                                                     |
+| occupancysensor      | occupancystatus  | Switch             | Occupancy sensor status                                             |
+| ogroup               | groupstate       | String             | Occupancy group status                                              |
+| cco                  | switchstatus     | Switch             | On/off status of the CCO                                            |
+| keypads (physical)   | button*          | Trigger            | Keypad button events (PRESSED/RELEASED/LONG_PRESSED/DOUBLE_PRESSED) |
+| leapkeypad           | led*             | Switch             | LED indicator for the associated button                             |
+| virtualkeypad        | button*          | Switch             | Virtual keypad button                                               |
+| pico (leapbridge)    | lowBattery       | Switch             | ON when the battery is low                                          |
+| keypads(except pico) | led*             | Switch             | LED indicator for the associated button                             |
+| vcrx                 | cci*             | Contact            | Contact closure input on/off status                                 |
+| shade                | shadelevel       | Rollershutter      | Level of the shade (100% = full open)                               |
+| blind                | blindliftlevel   | Rollershutter      | Level of the blind (100% = full open)                               |
+| blind                | blindtiltlevel   | Rollershutter      | Tilt of the blind slats                                             |
+| greenmode            | step             | Number             | Get/set active green mode step number                               |
+| timeclock            | clockmode        | Number             | Get/set active clock mode index number                              |
+| timeclock            | sunrise          | DateTime           | Get the timeclock's sunrise time                                    |
+| timeclock            | sunset           | DateTime           | Get the timeclock's sunset time                                     |
+| timeclock            | execevent        | Number             | Execute event or monitor events executed                            |
+| timeclock            | enableevent      | Number             | Enable event or monitor events enabled                              |
+| timeclock            | disableevent     | Number             | Disable event or monitor events disabled                            |
+| sysvar               | varstate         | Number             | Get/set system state variable value                                 |
+| leapbridge           | smartAway        | Switch             | Smart Away mode (Caseta Smart Bridge only)                          |
 
 The channels available on each keypad device (i.e. keypad, ttkeypad, intlkeypad, grafikeyekeypad, pico, vcrx, and virtualkeypad) will vary with keypad type and model.
 Appropriate channels will be created automatically by the keypad, ttkeypad, intlkeypad, grafikeyekeypad, and pico Thing handlers based on the setting of the `model` parameter for those Thing types.
 
 ### Commands supported by channels
 
-| Thing     | Channel       | Native Type  | Accepts                                               |
-|-----------|---------------|--------------|-------------------------------------------------------|
-|dimmer     |lightlevel     |PercentType   |OnOffType, PercentType (rounded/truncated to integer)  |
-|switch     |switchstatus   |OnOffType     |OnOffType                                              |
-|fan        |fanspeed       |StringType    |"OFF","LOW","MEDIUM","MEDIUMHIGH","HIGH"               |
-|fan        |fanlevel       |PercentType   |OnOffType, PercentType                                 |
-|tunablelight|lightlevel    |PercentType   |OnOffType, PercentType, RefreshType                    |
-|           |color          |HSBType       |HSBType, OnOffType, PercentType, RefreshType           |
-|           |colortemperature|QuantityType |QuantityType (K or mired), DecimalType (K), RefreshType|
-|           |warmdim        |OnOffType     |OnOffType, RefreshType                                 |
-|occ. sensor|occupancystatus|OnOffType     |(_readonly_)                                           |
-|ogroup     |groupstate     |StringType    |"OCCUPIED","UNOCCUPIED","UNKNOWN" (_readonly_)         |
-|cco        |switchstatus   |OnOffType     |OnOffType, RefreshType                                 |
-|keypads (physical)|button* |n/a           |(_none - trigger channels do not accept commands_)     |
-|virtualkeypad|button*      |OnOffType     |OnOffType                                              |
-|pico       |lowBattery     |OnOffType     |RefreshType (_readonly_)                               |
-|keypads    |led*           |OnOffType     |OnOffType, RefreshType                                 |
-|           |cci*           |OpenClosedType|(_readonly_)                                           |
-|shade      |shadelevel     |PercentType   |PercentType, UpDownType, StopMoveType.STOP, RefreshType|
-|blind      |blindliftlevel |PercentType   |PercentType, UpDownType, StopMoveType.STOP, RefreshType|
-|           |blindtiltlevel |PercentType   |PercentType, UpDownType, StopMoveType.STOP, RefreshType|
-|greenmode  |step           |DecimalType   |DecimalType, OnOffType (ON=2,OFF=1), RefreshType       |
-|timeclock  |clockmode      |DecimalType   |DecimalType, RefreshType                               |
-|           |sunrise        |DateTimeType  |RefreshType (_readonly_)                               |
-|           |sunset         |DateTimeType  |RefreshType (_readonly_)                               |
-|           |execevent      |DecimalType   |DecimalType                                            |
-|           |enableevent    |DecimalType   |DecimalType                                            |
-|           |disableevent   |DecimalType   |DecimalType                                            |
-|sysvar     |varstate       |DecimalType   |DecimalType (rounded/truncated to integer)             |
-|leapbridge |smartAway      |OnOffType     |OnOffType, RefreshType                                 |
+| Thing              | Channel          | Native Type    | Accepts                                                 |
+|--------------------|------------------|----------------|---------------------------------------------------------|
+| dimmer             | lightlevel       | PercentType    | OnOffType, PercentType (rounded/truncated to integer)   |
+| switch             | switchstatus     | OnOffType      | OnOffType                                               |
+| fan                | fanspeed         | StringType     | "OFF","LOW","MEDIUM","MEDIUMHIGH","HIGH"                |
+| fan                | fanlevel         | PercentType    | OnOffType, PercentType                                  |
+| tunablelight       | lightlevel       | PercentType    | OnOffType, PercentType, RefreshType                     |
+|                    | color            | HSBType        | HSBType, OnOffType, PercentType, RefreshType            |
+|                    | colortemperature | QuantityType   | QuantityType (K or mired), DecimalType (K), RefreshType |
+|                    | warmdim          | OnOffType      | OnOffType, RefreshType                                  |
+| occ. sensor        | occupancystatus  | OnOffType      | (_readonly_)                                            |
+| ogroup             | groupstate       | StringType     | "OCCUPIED","UNOCCUPIED","UNKNOWN" (_readonly_)          |
+| cco                | switchstatus     | OnOffType      | OnOffType, RefreshType                                  |
+| keypads (physical) | button*          | n/a            | (_none - trigger channels do not accept commands_)      |
+| virtualkeypad      | button*          | OnOffType      | OnOffType                                               |
+| pico               | lowBattery       | OnOffType      | RefreshType (_readonly_)                                |
+| keypads            | led*             | OnOffType      | OnOffType, RefreshType                                  |
+|                    | cci*             | OpenClosedType | (_readonly_)                                            |
+| shade              | shadelevel       | PercentType    | PercentType, UpDownType, StopMoveType.STOP, RefreshType |
+| blind              | blindliftlevel   | PercentType    | PercentType, UpDownType, StopMoveType.STOP, RefreshType |
+|                    | blindtiltlevel   | PercentType    | PercentType, UpDownType, StopMoveType.STOP, RefreshType |
+| greenmode          | step             | DecimalType    | DecimalType, OnOffType (ON=2,OFF=1), RefreshType        |
+| timeclock          | clockmode        | DecimalType    | DecimalType, RefreshType                                |
+|                    | sunrise          | DateTimeType   | RefreshType (_readonly_)                                |
+|                    | sunset           | DateTimeType   | RefreshType (_readonly_)                                |
+|                    | execevent        | DecimalType    | DecimalType                                             |
+|                    | enableevent      | DecimalType    | DecimalType                                             |
+|                    | disableevent     | DecimalType    | DecimalType                                             |
+| sysvar             | varstate         | DecimalType    | DecimalType (rounded/truncated to integer)              |
+| leapbridge         | smartAway        | OnOffType      | OnOffType, RefreshType                                  |
 
 Most channels receive immediate notifications of device state changes from the Lutron control system.
 The only exceptions are **greenmode** _step_, which is periodically polled and accepts REFRESH commands to initiate immediate polling, and **timeclock** _sunrise_ and _sunset_, which must be polled daily using REFRESH commands to retrieve current values.
