@@ -159,6 +159,15 @@ public class LeapDeviceDiscoveryService extends AbstractThingHandlerDiscoverySer
                         case "RightDrawDrape":
                             notifyDiscovery(THING_TYPE_SHADE, deviceId, label);
                             break;
+                        case "QsWirelessHorizontalSheerBlind":
+                            notifyDiscovery(THING_TYPE_BLIND, deviceId, label, BLIND_TYPE_PARAMETER, BLIND_TYPE_SHEER);
+                            break;
+                        case "QsWirelessWoodBlind":
+                        case "SerenaTiltOnlyWoodBlind":
+                        case "TriathlonTiltOnlyWoodBlind":
+                            notifyDiscovery(THING_TYPE_BLIND, deviceId, label, BLIND_TYPE_PARAMETER,
+                                    BLIND_TYPE_VENETIAN);
+                            break;
                         case "RPSWallMountedOccupancySensor":
                         case "RPSCeilingMountedOccupancySensor":
                             // TODO: Handle ra3 OccupancySensors, will need to get area
@@ -204,6 +213,9 @@ public class LeapDeviceDiscoveryService extends AbstractThingHandlerDiscoverySer
                 case "Shade":
                 case "OpenCloseStop":
                     notifyDiscovery(THING_TYPE_SHADE, zoneId, label);
+                    break;
+                case "Tilt":
+                    notifyDiscovery(THING_TYPE_BLIND, zoneId, label, BLIND_TYPE_PARAMETER, BLIND_TYPE_VENETIAN);
                     break;
                 case "CCO":
                     // LEAP reports the state of a CCO zone, so it is discovered as a maintained output

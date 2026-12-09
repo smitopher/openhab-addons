@@ -19,6 +19,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.openhab.binding.lutron.internal.handler.LeapBridgeHandler;
+import org.openhab.binding.lutron.internal.protocol.leap.CommandType;
 import org.openhab.binding.lutron.internal.protocol.leap.LeapCommand;
 import org.openhab.binding.lutron.internal.protocol.leap.Request;
 import org.openhab.binding.lutron.internal.protocol.lip.LutronOperation;
@@ -44,8 +45,38 @@ class OutputCommandTest {
         assertNull(leap(TargetType.CCO, OutputCommand.ACTION_PULSE, 0.5));
     }
 
+    @Test
+    void blindLiftAndTiltAreSentToTheZone() {
+        assertEquals(Request.goToLevel(1393, 40), leap(TargetType.BLIND, OutputCommand.ACTION_LIFTLEVEL, 40));
+        assertEquals(Request.goToTilt(1393, 75), leap(TargetType.BLIND, OutputCommand.ACTION_TILTLEVEL, 75));
+        assertEquals(Request.zoneCommand(1393, CommandType.RAISE),
+                leap(TargetType.BLIND, OutputCommand.ACTION_STARTRAISINGLIFT, null));
+        assertEquals(Request.zoneCommand(1393, CommandType.LOWER),
+                leap(TargetType.BLIND, OutputCommand.ACTION_STARTLOWERINGLIFT, null));
+        assertEquals(Request.zoneCommand(1393, CommandType.STOP),
+                leap(TargetType.BLIND, OutputCommand.ACTION_STOPLIFT, null));
+    }
+
+    @Test
+    void blindTiltMovementHasNoLeapRequest() {
+        assertNull(leap(TargetType.BLIND, OutputCommand.ACTION_STARTRAISINGTILT, null));
+        assertNull(leap(TargetType.BLIND, OutputCommand.ACTION_STARTLOWERINGTILT, null));
+        assertNull(leap(TargetType.BLIND, OutputCommand.ACTION_STOPTILT, null));
+    }
+
+    @Test
+    void blindTiltQueryReadsTheZoneStatus() {
+        assertEquals(Request.getZoneStatus(1393),
+                leap(TargetType.BLIND, LutronOperation.QUERY, OutputCommand.ACTION_TILTLEVEL, null));
+    }
+
     private @Nullable String leap(TargetType targetType, int action, @Nullable Number parameter) {
-        LeapCommand command = new OutputCommand(targetType, LutronOperation.EXECUTE, 12, action, parameter, null, null)
+        return leap(targetType, LutronOperation.EXECUTE, action, parameter);
+    }
+
+    private @Nullable String leap(TargetType targetType, LutronOperation operation, int action,
+            @Nullable Number parameter) {
+        LeapCommand command = new OutputCommand(targetType, operation, 12, action, parameter, null, null)
                 .leapCommand(bridge, 1393);
         return command == null ? null : command.toString();
     }
