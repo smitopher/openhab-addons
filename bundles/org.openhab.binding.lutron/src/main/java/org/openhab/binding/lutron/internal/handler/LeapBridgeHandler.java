@@ -1037,7 +1037,7 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
 
     @Override
     public void handleProjectDefinition(Project project) {
-        isProcessor = PROCESSOR_PROJECTS.contains(project.productType);
+        isProcessor = project.productType != null && PROCESSOR_PROJECTS.contains(project.productType);
         // Read the zones of the areas again on each connection, so that zones removed from the project are dropped
         synchronized (zoneMapsLock) {
             processorZones.clear();

@@ -347,8 +347,9 @@ class LeapBridgeHandlerTest {
         assertFalse(sent.contains(Request.getDeviceStatuses()));
     }
 
-    @Test
-    void casetaProjectReadsDevicesWithoutZoneSubscription() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = { "\"ProductType\":\"Lutron Caseta Project\",", "" })
+    void casetaProjectReadsDevicesWithoutZoneSubscription(String productType) throws Exception {
         BlockingQueue<String> requests = new LinkedBlockingQueue<>();
         PipedOutputStream hub = addConnection(false, recordRequests(requests));
         handler.initialize();
@@ -357,7 +358,9 @@ class LeapBridgeHandlerTest {
         assertStatus(ThingStatus.OFFLINE, ThingStatusDetail.NONE);
         awaitRequest(requests, Request.getProject());
 
-        hub.write(PROJECT_RESPONSE.getBytes(StandardCharsets.UTF_8));
+        // A project without a product type is read like a Caseta project
+        hub.write(PROJECT_RESPONSE.replace("\"ProductType\":\"Lutron Caseta Project\",", productType)
+                .getBytes(StandardCharsets.UTF_8));
 
         List<String> sent = requestsForProject(requests);
         assertTrue(sent.contains(Request.getDevices()));
