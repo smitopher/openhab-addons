@@ -173,9 +173,11 @@ The binding can pair with the bridge itself, so no other tools are needed:
 The binding then writes a key store to `$OPENHAB_USERDATA/lutron/`, sets `keystore` and `keystorePassword`, and connects.
 If `keystore` and `keystorePassword` are already set, the binding writes the key store to that file with that password instead.
 Pairing again replaces the key store.
+Each leapbridge Thing needs its own key store file.
+If another leapbridge Thing already uses the file, the **Pair** action refuses to start, because pairing would replace the other bridge's key.
 
 openHAB keeps a configuration change to a Thing from a `.things` file only until it restarts.
-For a leapbridge Thing in a `.things` file, set `keystore` to a file that openHAB can write and `keystorePassword` to a password of your choice before you run the **Pair** action.
+For a leapbridge Thing in a `.things` file, set `keystore` to a file that openHAB can write, and that no other leapbridge Thing uses, and `keystorePassword` to a password of your choice before you run the **Pair** action.
 Otherwise the bridge shows "Not paired" again after a restart.
 
 The bridge accepts a pairing request only from a client that presents the Lutron pairing certificate.
