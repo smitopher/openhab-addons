@@ -104,8 +104,16 @@ public class VirtualKeypadHandler extends BaseKeypadHandler {
     /**
      * Called by a LEAP bridge when the names of its scenes change.
      */
+    /**
+     * Called on the bridge's reader thread when the bridge reports new scene names.
+     */
     void sceneNamesChanged() {
-        initialize();
+        // Relabel the channels on the handler's own thread, so the reader thread does not call framework code
+        scheduler.execute(() -> {
+            if (isInitialized()) {
+                initialize();
+            }
+        });
     }
 
     public VirtualKeypadHandler(Thing thing) {
