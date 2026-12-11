@@ -126,7 +126,8 @@ class LeapBridgeHandlerTest {
     private final BlockingQueue<ScheduledTask> tasks = new LinkedBlockingQueue<>();
     private final BlockingQueue<Runnable> heartbeats = new LinkedBlockingQueue<>();
     private final BlockingQueue<Runnable> batteryReads = new LinkedBlockingQueue<>();
-    private final LeapBridgeHandler handler = new LeapBridgeHandler(bridge, mock(HttpClient.class), scheduler) {
+    private final LeapBridgeHandler handler = new LeapBridgeHandler(bridge, mock(HttpClient.class),
+            (self, file) -> null, scheduler) {
         @Override
         SSLSocket createSocket(SSLSocketFactory factory) {
             return sockets.remove();

@@ -110,6 +110,7 @@ import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.ThingStatusInfo;
+import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
@@ -230,18 +231,35 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     private final Map<Integer, OGroupHandler> groupHandlerMap = new ConcurrentHashMap<>();
 
     private @Nullable LeapDeviceDiscoveryService discoveryService;
+    private final KeystoreUsers keystoreUsers;
 
     public void setDiscoveryService(LeapDeviceDiscoveryService discoveryService) {
         this.discoveryService = discoveryService;
     }
 
-    public LeapBridgeHandler(Bridge bridge, HttpClient httpClient) {
-        this(bridge, httpClient, null);
+    /**
+     * Finds the leapbridge Things that use a key store file.
+     */
+    @FunctionalInterface
+    public interface KeystoreUsers {
+        /**
+         * @param self the Thing that asks
+         * @param keystore an absolute, normalized key store path
+         * @return another leapbridge Thing whose key store is that file, or null if there is none
+         */
+        @Nullable
+        ThingUID find(ThingUID self, Path keystore);
     }
 
-    LeapBridgeHandler(Bridge bridge, HttpClient httpClient, @Nullable ScheduledExecutorService connectionScheduler) {
+    public LeapBridgeHandler(Bridge bridge, HttpClient httpClient, KeystoreUsers keystoreUsers) {
+        this(bridge, httpClient, keystoreUsers, null);
+    }
+
+    LeapBridgeHandler(Bridge bridge, HttpClient httpClient, KeystoreUsers keystoreUsers,
+            @Nullable ScheduledExecutorService connectionScheduler) {
         super(bridge);
         this.httpClient = httpClient;
+        this.keystoreUsers = keystoreUsers;
         this.connectionScheduler = connectionScheduler == null ? scheduler : connectionScheduler;
         leapMessageParser = new LeapMessageParser(this);
     }
@@ -267,6 +285,13 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         if (pairing != null) {
             return "Pairing is already running. Press the small black button on the back of the bridge.";
         }
+        // Pairing replaces the key store, so a file that another bridge uses would break that bridge
+        Path file = pairingKeystoreFile(config).toAbsolutePath().normalize();
+        ThingUID otherBridge = keystoreUsers.find(getThing().getUID(), file);
+        if (otherBridge != null) {
+            return "The key store file " + file + " belongs to the bridge " + otherBridge
+                    + ". Set a different key store file for this bridge.";
+        }
         LeapPairing newPairing = createPairing();
         pairing = newPairing;
         long lifecycle = lifecycleGeneration;
@@ -290,18 +315,11 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
             // A key store that the configuration already names is replaced in place. This keeps pairing working for a
             // Thing from a .things file, whose configuration changes only in memory.
             LeapBridgeConfig config = getConfigAs(LeapBridgeConfig.class);
-            String configuredFile = config.keystore;
+            Path file = pairingKeystoreFile(config);
             String configuredPassword = config.keystorePassword;
-            char[] password;
-            Path file;
-            if (configuredFile != null && !configuredFile.isBlank() && configuredPassword != null
-                    && !configuredPassword.isEmpty()) {
-                password = configuredPassword.toCharArray();
-                file = Path.of(configuredFile.strip());
-            } else {
-                password = newKeystorePassword();
-                file = keystorePath();
-            }
+            char[] password = hasConfiguredKeystore(config) && configuredPassword != null
+                    ? configuredPassword.toCharArray()
+                    : newKeystorePassword();
             synchronized (this) {
                 if (lifecycle != lifecycleGeneration) {
                     logger.debug("Discarding the pairing result for {}, because the Thing changed", address);
@@ -358,10 +376,36 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         return Base64.getUrlEncoder().withoutPadding().encodeToString(random).toCharArray();
     }
 
+    private static boolean hasConfiguredKeystore(LeapBridgeConfig config) {
+        String file = config.keystore;
+        String password = config.keystorePassword;
+        return file != null && !file.isBlank() && password != null && !password.isEmpty();
+    }
+
+    private Path pairingKeystoreFile(LeapBridgeConfig config) {
+        String file = config.keystore;
+        return hasConfiguredKeystore(config) && file != null ? Path.of(file.strip()) : keystorePath();
+    }
+
     // Lets tests write the key store elsewhere
     Path keystorePath() {
-        return Path.of(OpenHAB.getUserDataFolder(), "lutron",
-                getThing().getUID().getAsString().replace(':', '_') + ".p12");
+        return defaultKeystorePath(getThing().getUID());
+    }
+
+    private static Path defaultKeystorePath(ThingUID thing) {
+        return Path.of(OpenHAB.getUserDataFolder(), "lutron", thing.getAsString().replace(':', '_') + ".p12");
+    }
+
+    /**
+     * Returns the key store file of a leapbridge Thing: the configured file, or the file that pairing creates.
+     *
+     * @return an absolute, normalized path
+     */
+    public static Path keystoreFile(Thing thing) {
+        Object file = thing.getConfiguration().get(CONFIG_KEYSTORE);
+        Path path = file instanceof String name && !name.isBlank() ? Path.of(name.strip())
+                : defaultKeystorePath(thing.getUID());
+        return path.toAbsolutePath().normalize();
     }
 
     /**
