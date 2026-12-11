@@ -161,9 +161,34 @@ You should also be aware that LEAP and LIP integration IDs for the same device c
 On RadioRA 3, HomeWorks QSX and Athena processors, discovery also reads the zones of each area.
 A zone that belongs to no device of its own, such as a panel load, is discovered with its zone ID as the integration ID.
 
-For instructions on configuring authentication for leapbridge, see the [Leap Notes](doc/leapnotes.md) document.
+##### Pairing
 
-The `ipAddress`, `keystore` and `keystorePassword` parameters must be set.
+The binding can pair with the bridge itself, so no other tools are needed:
+
+1. Add a leapbridge Thing and set its `ipAddress`. Leave `keystore` and `keystorePassword` empty.
+   The Thing shows "Not paired" until pairing is done.
+1. Run the Thing's **Pair** action, either in the UI (open the Thing, then use its action menu) or from a rule.
+1. Within 3 minutes, press the small black button on the back of the bridge.
+
+The binding then writes a key store to `$OPENHAB_USERDATA/lutron/`, sets `keystore` and `keystorePassword`, and connects.
+If `keystore` and `keystorePassword` are already set, the binding writes the key store to that file with that password instead.
+Pairing again replaces the key store.
+
+openHAB keeps a configuration change to a Thing from a `.things` file only until it restarts.
+For a leapbridge Thing in a `.things` file, set `keystore` to a file that openHAB can write and `keystorePassword` to a password of your choice before you run the **Pair** action.
+Otherwise the bridge shows "Not paired" again after a restart.
+
+The bridge accepts a pairing request only from a client that presents the Lutron pairing certificate.
+The binding does not include that certificate.
+During pairing, it downloads the certificate and its key from the [pylutron-caseta](https://github.com/gurumitts/pylutron-caseta) project, which Home Assistant also uses.
+It downloads the file `assets.py` of release 0.30.1, uses the certificate and the key only for the pairing connection, and does not store them.
+The binding accepts the file only if each certificate and the key match the SHA-256 fingerprints that the binding contains.
+
+If the openHAB server has no internet access, download [`assets.py`](https://raw.githubusercontent.com/gurumitts/pylutron-caseta/v0.30.1/src/pylutron_caseta/assets.py) on another computer and copy it to the server.
+Then set the advanced parameter `pairingCertificates` to the path of the copy before you run the **Pair** action.
+
+You can also pair with other tools and enter the key store yourself, as described in the [Leap Notes](doc/leapnotes.md) document.
+In that case, the `ipAddress`, `keystore` and `keystorePassword` parameters must be set.
 The optional `port` parameter defaults to 8081 and should not normally need to be changed.
 
 The optional parameter `certValidate` defaults to true. It should be set to false only if validation of the hub's server certificate is failing, possibly because the hostname you are using for it does not match its internal hostname.

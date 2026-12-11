@@ -47,6 +47,7 @@ import javax.net.ssl.SSLSocketFactory;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.HttpClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -125,7 +126,7 @@ class LeapBridgeHandlerTest {
     private final BlockingQueue<ScheduledTask> tasks = new LinkedBlockingQueue<>();
     private final BlockingQueue<Runnable> heartbeats = new LinkedBlockingQueue<>();
     private final BlockingQueue<Runnable> batteryReads = new LinkedBlockingQueue<>();
-    private final LeapBridgeHandler handler = new LeapBridgeHandler(bridge, scheduler) {
+    private final LeapBridgeHandler handler = new LeapBridgeHandler(bridge, mock(HttpClient.class), scheduler) {
         @Override
         SSLSocket createSocket(SSLSocketFactory factory) {
             return sockets.remove();

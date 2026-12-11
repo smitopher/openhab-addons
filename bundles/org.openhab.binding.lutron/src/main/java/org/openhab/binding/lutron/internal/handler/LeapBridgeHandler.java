@@ -20,21 +20,28 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.net.InetSocketAddress;
 import java.net.UnknownHostException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.GeneralSecurityException;
 import java.security.KeyManagementException;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.security.UnrecoverableKeyException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.AbstractMap.SimpleEntry;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -60,6 +67,8 @@ import javax.net.ssl.X509TrustManager;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.HttpClient;
+import org.openhab.binding.lutron.internal.action.LeapBridgeActions;
 import org.openhab.binding.lutron.internal.config.LeapBridgeConfig;
 import org.openhab.binding.lutron.internal.discovery.LeapDeviceDiscoveryService;
 import org.openhab.binding.lutron.internal.protocol.DeviceCommand;
@@ -70,6 +79,9 @@ import org.openhab.binding.lutron.internal.protocol.OutputCommand;
 import org.openhab.binding.lutron.internal.protocol.leap.LeapCommand;
 import org.openhab.binding.lutron.internal.protocol.leap.LeapMessageParser;
 import org.openhab.binding.lutron.internal.protocol.leap.LeapMessageParserCallbacks;
+import org.openhab.binding.lutron.internal.protocol.leap.LeapPairing;
+import org.openhab.binding.lutron.internal.protocol.leap.LeapPairing.PairingException;
+import org.openhab.binding.lutron.internal.protocol.leap.LeapPairingCertificates;
 import org.openhab.binding.lutron.internal.protocol.leap.Request;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Area;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.AwayStatus;
@@ -87,6 +99,9 @@ import org.openhab.binding.lutron.internal.protocol.leap.dto.Zone;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.ZoneExpanded;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.ZoneStatus;
 import org.openhab.binding.lutron.internal.protocol.lip.LutronCommandType;
+import org.openhab.core.OpenHAB;
+import org.openhab.core.common.ThreadPoolManager;
+import org.openhab.core.config.core.validation.ConfigValidationException;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.Bridge;
@@ -120,6 +135,10 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     private static final int CONNECTION_TIMEOUT_MILLIS = 30_000;
     private static final long KEEPALIVE_TIMEOUT_SECONDS = 30;
     // Battery levels change slowly, and it is not known whether the bridge reports a change to subscribers
+    private static final String PAIRING_THREAD_POOL = "lutron-leap-pairing";
+    private static final String CONFIG_KEYSTORE = "keystore";
+    private static final String CONFIG_KEYSTORE_PASSWORD = "keystorePassword";
+    private static final String CONFIG_CERT_VALIDATE = "certValidate";
     private static final long BATTERY_READ_HOURS = 24;
 
     private static final String STATUS_INITIALIZING = "Initializing";
@@ -159,6 +178,8 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     // Workers and timer callbacks retain the generation of the connection attempt that started them.
     private long connectionGeneration;
     private long lifecycleGeneration;
+    private final HttpClient httpClient;
+    private @Nullable LeapPairing pairing;
 
     private @NonNullByDefault({}) LeapMessageParser leapMessageParser;
 
@@ -214,19 +235,186 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         this.discoveryService = discoveryService;
     }
 
-    public LeapBridgeHandler(Bridge bridge) {
-        this(bridge, null);
+    public LeapBridgeHandler(Bridge bridge, HttpClient httpClient) {
+        this(bridge, httpClient, null);
     }
 
-    LeapBridgeHandler(Bridge bridge, @Nullable ScheduledExecutorService connectionScheduler) {
+    LeapBridgeHandler(Bridge bridge, HttpClient httpClient, @Nullable ScheduledExecutorService connectionScheduler) {
         super(bridge);
+        this.httpClient = httpClient;
         this.connectionScheduler = connectionScheduler == null ? scheduler : connectionScheduler;
         leapMessageParser = new LeapMessageParser(this);
     }
 
     @Override
     public Collection<Class<? extends ThingHandlerService>> getServices() {
-        return Collections.singleton(LeapDeviceDiscoveryService.class);
+        return List.of(LeapDeviceDiscoveryService.class, LeapBridgeActions.class);
+    }
+
+    /**
+     * Starts pairing with the bridge in the background. The user then has to press the button on the bridge. On
+     * success the binding stores the new key store in the user data folder and points the Thing configuration to it.
+     *
+     * @return a message for the user
+     */
+    public synchronized String startPairing() {
+        LeapBridgeConfig config = getConfigAs(LeapBridgeConfig.class);
+        String address = config.ipAddress;
+        if (address == null || address.isBlank()) {
+            return "Set the IP address of the bridge first.";
+        }
+        int port = config.port;
+        if (pairing != null) {
+            return "Pairing is already running. Press the small black button on the back of the bridge.";
+        }
+        LeapPairing newPairing = createPairing();
+        pairing = newPairing;
+        long lifecycle = lifecycleGeneration;
+        ThreadPoolManager.getPool(PAIRING_THREAD_POOL).execute(() -> runPairing(newPairing, address, port, lifecycle));
+        return "Pairing started. Press the small black button on the back of the bridge within 3 minutes.";
+    }
+
+    // Lets tests replace the network part of pairing
+    LeapPairing createPairing() {
+        String localCopy = getConfigAs(LeapBridgeConfig.class).pairingCertificates;
+        if (localCopy == null || localCopy.isBlank()) {
+            return new LeapPairing(() -> LeapPairingCertificates.download(httpClient));
+        }
+        return new LeapPairing(() -> LeapPairingCertificates.read(Path.of(localCopy.strip())));
+    }
+
+    private void runPairing(LeapPairing pairing, String address, int port, long lifecycle) {
+        try {
+            LeapPairing.Result result = pairing.pair(address, port,
+                    () -> pairingStatus(lifecycle, "@text/offline.pairing-press-button"));
+            // A key store that the configuration already names is replaced in place. This keeps pairing working for a
+            // Thing from a .things file, whose configuration changes only in memory.
+            LeapBridgeConfig config = getConfigAs(LeapBridgeConfig.class);
+            String configuredFile = config.keystore;
+            String configuredPassword = config.keystorePassword;
+            char[] password;
+            Path file;
+            if (configuredFile != null && !configuredFile.isBlank() && configuredPassword != null
+                    && !configuredPassword.isEmpty()) {
+                password = configuredPassword.toCharArray();
+                file = Path.of(configuredFile.strip());
+            } else {
+                password = newKeystorePassword();
+                file = keystorePath();
+            }
+            synchronized (this) {
+                if (lifecycle != lifecycleGeneration) {
+                    logger.debug("Discarding the pairing result for {}, because the Thing changed", address);
+                    return;
+                }
+                this.pairing = null;
+            }
+            Path previous = writeKeystore(result.toKeyStore(password), file, password);
+            try {
+                // Validation checks the parameters passed here against all required ones, so pass the whole
+                // configuration
+                Map<String, Object> current = getThing().getConfiguration().getProperties();
+                Map<String, Object> configuration = new HashMap<>(current);
+                configuration.put(CONFIG_KEYSTORE, file.toString());
+                configuration.put(CONFIG_KEYSTORE_PASSWORD, new String(password));
+                configuration.put(CONFIG_CERT_VALIDATE, true);
+                if (configuration.equals(current)) {
+                    // The configuration does not change, so reload the key store by initializing again
+                    dispose();
+                    initialize();
+                } else {
+                    handleConfigurationUpdate(configuration);
+                }
+            } catch (RuntimeException e) {
+                restoreKeystore(previous, file);
+                throw e;
+            }
+            if (previous != null) {
+                Files.deleteIfExists(previous);
+            }
+            logger.info("Paired with the LEAP bridge at {}. The key store is {}", address, file);
+        } catch (PairingException | IOException | GeneralSecurityException | ConfigValidationException e) {
+            logger.info("Pairing with the LEAP bridge at {} failed: {}", address, e.getMessage());
+            pairingStatus(lifecycle, "Pairing failed: " + e.getMessage());
+        } finally {
+            synchronized (this) {
+                if (pairing.equals(this.pairing)) {
+                    this.pairing = null;
+                }
+            }
+        }
+    }
+
+    // A paired bridge stays online while it pairs again, so only an offline bridge shows the pairing progress
+    private synchronized void pairingStatus(long lifecycle, String description) {
+        if (lifecycle == lifecycleGeneration && getThing().getStatus() != ThingStatus.ONLINE) {
+            updateStatus(ThingStatus.OFFLINE, description);
+        }
+    }
+
+    private static char[] newKeystorePassword() {
+        byte[] random = new byte[24];
+        new SecureRandom().nextBytes(random);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(random).toCharArray();
+    }
+
+    // Lets tests write the key store elsewhere
+    Path keystorePath() {
+        return Path.of(OpenHAB.getUserDataFolder(), "lutron",
+                getThing().getUID().getAsString().replace(':', '_') + ".p12");
+    }
+
+    /**
+     * Writes the key store to a file that only the owner can read, and moves it into place.
+     *
+     * @return a copy of the key store it replaced, or null if there was none
+     */
+    private @Nullable Path writeKeystore(KeyStore keyStore, Path file, char[] password)
+            throws IOException, GeneralSecurityException {
+        Path folder = file.toAbsolutePath().getParent();
+        if (folder == null) {
+            throw new IOException("No folder for " + file);
+        }
+        Files.createDirectories(folder);
+        String name = file.getFileName().toString();
+        Path temporary = createPrivateFile(folder, name);
+        try {
+            try (OutputStream out = Files.newOutputStream(temporary)) {
+                keyStore.store(out, password);
+            }
+            Path previous = null;
+            if (Files.exists(file)) {
+                previous = folder.resolve(name + ".previous");
+                Files.copy(file, previous, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+            }
+            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            return previous;
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private Path createPrivateFile(Path folder, String name) throws IOException {
+        try {
+            return Files.createTempFile(folder, name + ".", ".tmp",
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        } catch (UnsupportedOperationException e) {
+            logger.debug("Unable to restrict access to the key store in {}: {}", folder, e.getMessage());
+            return Files.createTempFile(folder, name + ".", ".tmp");
+        }
+    }
+
+    // The configuration still names the old key store and its password, so put that key store back
+    private void restoreKeystore(@Nullable Path previous, Path file) {
+        try {
+            if (previous != null) {
+                Files.move(previous, file, StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                Files.deleteIfExists(file);
+            }
+        } catch (IOException e) {
+            logger.warn("Unable to restore the key store {}: {}", file, e.getMessage());
+        }
     }
 
     @Override
@@ -258,7 +446,7 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         sendDelay = (config.delay < 0) ? 0 : config.delay;
 
         if (config.keystore == null || keystorePassword == null) {
-            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "Keystore/keystore password not configured");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.config-error-not-paired");
             return;
         } else {
             try (FileInputStream keystoreInputStream = new FileInputStream(config.keystore)) {
@@ -1370,6 +1558,11 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     @Override
     public synchronized void dispose() {
         lifecycleGeneration++;
+        LeapPairing pairing = this.pairing;
+        if (pairing != null) {
+            pairing.close();
+            this.pairing = null;
+        }
         connectionGeneration++;
         ScheduledFuture<?> retry = connectRetryJob;
         if (retry != null) {
