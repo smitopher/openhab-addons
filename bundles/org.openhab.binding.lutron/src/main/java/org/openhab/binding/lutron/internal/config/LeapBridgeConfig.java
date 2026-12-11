@@ -26,6 +26,7 @@ public class LeapBridgeConfig {
     public int port = 8081;
     public @Nullable String keystore;
     public @Nullable String keystorePassword;
+    public @Nullable String pairingCertificates;
     public boolean certValidate = true;
     public int reconnect;
     public int heartbeat;

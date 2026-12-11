@@ -1,5 +1,8 @@
 # Configuring LEAP Authentication
 
+The leapbridge Thing has a **Pair** action that does all of the steps below, as described in the binding's README.
+This document describes how to pair with other tools instead.
+
 Unlike LIP, which was designed to use a simple serial or telnet connection and authenticates using a username/password, LEAP uses a SSL connection and authenticates using certificates.
 This necessarily makes configuration more complicated.
 There are several open source utilities available for generating the certificate files necessary to access your Caseta or RA2 Select hub.
