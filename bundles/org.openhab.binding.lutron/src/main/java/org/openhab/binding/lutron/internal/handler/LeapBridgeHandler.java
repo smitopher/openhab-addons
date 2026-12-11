@@ -880,6 +880,10 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
             while (index <= buttons.size() && buttons.get(index - 1).led() != led) {
                 index++;
             }
+            if (index > buttons.size()) {
+                logger.debug("LED {} is not among the buttons of device {}", led, device);
+                return;
+            }
         }
         LutronHandler handler = findThingHandler(deviceId);
         if (handler != null) {

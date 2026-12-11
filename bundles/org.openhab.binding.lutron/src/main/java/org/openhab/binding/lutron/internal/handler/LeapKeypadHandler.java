@@ -49,6 +49,10 @@ public class LeapKeypadHandler extends BaseKeypadHandler {
 
     @Override
     public void initialize() {
+        // The bridge files the handler under this ID, and finds it there when the buttons arrive
+        if (getThing().getConfiguration().get("integrationId") instanceof Number id) {
+            integrationId = id.intValue();
+        }
         if (awaitingButtons()) {
             // Keep the channels until the processor has reported the keypad's buttons, which calls buttonsChanged()
             updateStatus(ThingStatus.UNKNOWN, "Awaiting the keypad's buttons from the bridge");
@@ -109,8 +113,16 @@ public class LeapKeypadHandler extends BaseKeypadHandler {
     /**
      * Called by the bridge when it has read the keypad's buttons, which can happen after the handler initialized.
      */
+    /**
+     * Called on the bridge's reader thread when the processor reports new buttons for the keypad.
+     */
     void buttonsChanged() {
-        initialize();
+        // Rebuild the channels on the handler's own thread, so the reader thread does not call framework code
+        scheduler.execute(() -> {
+            if (isInitialized()) {
+                initialize();
+            }
+        });
     }
 
     @Override

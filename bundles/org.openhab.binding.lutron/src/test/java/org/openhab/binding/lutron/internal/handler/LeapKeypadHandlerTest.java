@@ -32,6 +32,7 @@ import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingStatus;
+import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.ThingUID;
@@ -105,6 +106,41 @@ class LeapKeypadHandlerTest {
         verify(callback).statusUpdated(eq(thing), status.capture());
         assertEquals(ThingStatus.UNKNOWN, status.getValue().getStatus());
         verify(callback, after(500).never()).thingUpdated(any());
+        // The bridge files the waiting handler under its ID, so the buttons can reach it later
+        assertEquals(12, handler.getIntegrationId());
+    }
+
+    @Test
+    void buttonsDoNotReinitializeAHandlerThatIsNotInitialized() {
+        Thing thing = ThingBuilder.create(new ThingTypeUID("lutron", "leapkeypad"), KEYPAD_UID).withBridge(BRIDGE_UID)
+                .withConfiguration(new Configuration(Map.of("integrationId", 12))).build();
+        Bridge bridge = mock(Bridge.class);
+        when(bridge.getHandler()).thenReturn(leapBridge);
+        when(callback.getBridge(BRIDGE_UID)).thenReturn(bridge);
+        when(leapBridge.getKeypadButtons(12)).thenReturn(List.of(new KeypadButton(1422, "Welcome", 1414)));
+        LeapKeypadHandler handler = new LeapKeypadHandler(thing);
+        handler.setCallback(callback);
+
+        handler.buttonsChanged();
+
+        verify(callback, after(500).never()).thingUpdated(any());
+    }
+
+    @Test
+    void buttonsRebuildTheChannelsOfAnInitializedHandler() {
+        Thing thing = ThingBuilder.create(new ThingTypeUID("lutron", "leapkeypad"), KEYPAD_UID).withBridge(BRIDGE_UID)
+                .withConfiguration(new Configuration(Map.of("integrationId", 12))).build();
+        thing.setStatusInfo(new ThingStatusInfo(ThingStatus.UNKNOWN, ThingStatusDetail.NONE, null));
+        Bridge bridge = mock(Bridge.class);
+        when(bridge.getHandler()).thenReturn(leapBridge);
+        when(callback.getBridge(BRIDGE_UID)).thenReturn(bridge);
+        when(leapBridge.getKeypadButtons(12)).thenReturn(List.of(new KeypadButton(1422, "Welcome", 1414)));
+        LeapKeypadHandler handler = new LeapKeypadHandler(thing);
+        handler.setCallback(callback);
+
+        handler.buttonsChanged();
+
+        assertTrue(thing().getChannels().stream().anyMatch(channel -> "button1".equals(channel.getUID().getId())));
     }
 
     private Thing thing() {
