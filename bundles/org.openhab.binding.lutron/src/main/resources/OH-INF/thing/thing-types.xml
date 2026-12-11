@@ -85,14 +85,20 @@
 				<description>The bridge TCP port</description>
 				<default>8081</default>
 			</parameter>
-			<parameter name="keystore" type="text" required="true">
+			<parameter name="keystore" type="text">
 				<label>Keystore File</label>
-				<description>Java keystore containing caseta key and certs</description>
+				<description>Java keystore containing the client key and certificates. The Pair action sets it.</description>
 			</parameter>
 			<parameter name="keystorePassword" type="text">
 				<context>password</context>
 				<label>Keystore Password</label>
-				<description>Password for the keystore file</description>
+				<description>Password for the keystore file. The Pair action sets it.</description>
+			</parameter>
+			<parameter name="pairingCertificates" type="text">
+				<label>Pairing Certificates File</label>
+				<description>Local copy of pylutron-caseta's assets.py, for a server without internet access. Leave empty to
+					download it during pairing.</description>
+				<advanced>true</advanced>
 			</parameter>
 			<parameter name="certValidate" type="boolean" required="false">
 				<label>Validate SSL Certificates</label>

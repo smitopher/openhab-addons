@@ -145,7 +145,7 @@ public class LutronHandlerFactory extends BaseThingHandlerFactory {
             registerDiscoveryService(bridgeHandler);
             return bridgeHandler;
         } else if (thingTypeUID.equals(THING_TYPE_LEAPBRIDGE)) {
-            return new LeapBridgeHandler((Bridge) thing);
+            return new LeapBridgeHandler((Bridge) thing, httpClient);
         } else if (thingTypeUID.equals(THING_TYPE_DIMMER)) {
             return new DimmerHandler(thing);
         } else if (thingTypeUID.equals(THING_TYPE_SHADE)) {
