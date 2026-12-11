@@ -70,6 +70,13 @@ class OutputCommandTest {
                 leap(TargetType.BLIND, LutronOperation.QUERY, OutputCommand.ACTION_TILTLEVEL, null));
     }
 
+    @Test
+    // ACTION_STATE has the same LIP number as ACTION_ZONELEVEL, so the level query covers it
+    void ccoStateQueryReadsTheZoneStatus() {
+        assertEquals(Request.getZoneStatus(1393),
+                leap(TargetType.CCO, LutronOperation.QUERY, OutputCommand.ACTION_STATE, null));
+    }
+
     private @Nullable String leap(TargetType targetType, int action, @Nullable Number parameter) {
         return leap(targetType, LutronOperation.EXECUTE, action, parameter);
     }
