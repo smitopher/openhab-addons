@@ -14,6 +14,7 @@ package org.openhab.binding.lutron.internal;
 
 import static org.openhab.binding.lutron.internal.LutronBindingConstants.*;
 
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -68,6 +69,7 @@ import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.io.transport.serial.SerialPortManager;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.Thing;
+import org.openhab.core.thing.ThingRegistry;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.BaseThingHandlerFactory;
@@ -118,12 +120,14 @@ public class LutronHandlerFactory extends BaseThingHandlerFactory {
 
     private final SerialPortManager serialPortManager;
     private final HttpClient httpClient;
+    private final ThingRegistry thingRegistry;
 
     @Activate
     public LutronHandlerFactory(final @Reference SerialPortManager serialPortManager,
-            @Reference HttpClientFactory httpClientFactory) {
+            @Reference HttpClientFactory httpClientFactory, @Reference ThingRegistry thingRegistry) {
         this.serialPortManager = serialPortManager;
         this.httpClient = httpClientFactory.getCommonHttpClient();
+        this.thingRegistry = thingRegistry;
     }
 
     @Override
@@ -145,7 +149,7 @@ public class LutronHandlerFactory extends BaseThingHandlerFactory {
             registerDiscoveryService(bridgeHandler);
             return bridgeHandler;
         } else if (thingTypeUID.equals(THING_TYPE_LEAPBRIDGE)) {
-            return new LeapBridgeHandler((Bridge) thing, httpClient);
+            return new LeapBridgeHandler((Bridge) thing, httpClient, this::findKeystoreUser);
         } else if (thingTypeUID.equals(THING_TYPE_DIMMER)) {
             return new DimmerHandler(thing);
         } else if (thingTypeUID.equals(THING_TYPE_SHADE)) {
@@ -218,6 +222,16 @@ public class LutronHandlerFactory extends BaseThingHandlerFactory {
             return new HwKeypadHandler(thing);
         }
 
+        return null;
+    }
+
+    private @Nullable ThingUID findKeystoreUser(ThingUID self, Path keystore) {
+        for (Thing thing : thingRegistry.getAll()) {
+            if (THING_TYPE_LEAPBRIDGE.equals(thing.getThingTypeUID()) && !self.equals(thing.getUID())
+                    && keystore.equals(LeapBridgeHandler.keystoreFile(thing))) {
+                return thing.getUID();
+            }
+        }
         return null;
     }
 
