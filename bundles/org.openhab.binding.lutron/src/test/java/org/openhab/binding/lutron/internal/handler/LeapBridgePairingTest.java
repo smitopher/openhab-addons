@@ -25,6 +25,7 @@ import java.security.KeyStore;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +33,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.client.HttpClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,7 +85,13 @@ class LeapBridgePairingTest {
         }
     };
 
-    private final LeapBridgeHandler handler = new LeapBridgeHandler(bridge, mock(HttpClient.class), scheduler) {
+    private final List<Path> askedKeystores = new CopyOnWriteArrayList<>();
+    private volatile @Nullable ThingUID keystoreUser;
+
+    private final LeapBridgeHandler handler = new LeapBridgeHandler(bridge, mock(HttpClient.class), (self, file) -> {
+        askedKeystores.add(file);
+        return keystoreUser;
+    }, scheduler) {
         @Override
         LeapPairing createPairing() {
             return pairing;
@@ -218,6 +226,49 @@ class LeapBridgePairingTest {
 
         verify(callback, after(1_000).never()).thingUpdated(any());
         assertFalse(Files.exists(directory.resolve("lutron").resolve("test.p12")));
+    }
+
+    @Test
+    void pairingRefusesTheKeyStoreFileOfAnotherBridge() throws Exception {
+        keystoreUser = new ThingUID("lutron:leapbridge:other");
+        handler.initialize();
+
+        String result = handler.startPairing();
+
+        assertTrue(result.contains("lutron:leapbridge:other"), result);
+        assertEquals(List.of(handler.keystorePath().toAbsolutePath().normalize()), askedKeystores);
+        // No pairing is running, so the next attempt is refused again
+        assertEquals(result, handler.startPairing());
+        verify(callback, never()).statusUpdated(any(),
+                argThat(info -> "@text/offline.pairing-press-button".equals(info.getDescription())));
+        assertFalse(Files.exists(handler.keystorePath()));
+    }
+
+    @Test
+    void pairingChecksTheConfiguredKeyStoreFile() throws Exception {
+        configuration.put("keystore", directory.resolve("other").resolve("..").resolve("shared.p12").toString());
+        configuration.put("keystorePassword", "test-password");
+        handler.initialize();
+
+        assertTrue(handler.startPairing().startsWith("Pairing started"));
+
+        assertEquals(List.of(directory.resolve("shared.p12").toAbsolutePath()), askedKeystores);
+    }
+
+    @Test
+    void keystoreFileOfAThingIsTheConfiguredOrTheDefaultFile() {
+        Thing configured = mock(Thing.class);
+        when(configured.getUID()).thenReturn(new ThingUID("lutron:leapbridge:configured"));
+        when(configured.getConfiguration()).thenReturn(new Configuration(
+                Map.of("keystore", " " + directory.resolve("a").resolve("..").resolve("b.p12") + " ")));
+        assertEquals(directory.resolve("b.p12").toAbsolutePath(), LeapBridgeHandler.keystoreFile(configured));
+
+        Thing unpaired = mock(Thing.class);
+        when(unpaired.getUID()).thenReturn(new ThingUID("lutron:leapbridge:unpaired"));
+        when(unpaired.getConfiguration()).thenReturn(new Configuration());
+        Path file = LeapBridgeHandler.keystoreFile(unpaired);
+        assertTrue(file.isAbsolute());
+        assertTrue(file.endsWith(Path.of("lutron", "lutron_leapbridge_unpaired.p12")), file.toString());
     }
 
     @Test
