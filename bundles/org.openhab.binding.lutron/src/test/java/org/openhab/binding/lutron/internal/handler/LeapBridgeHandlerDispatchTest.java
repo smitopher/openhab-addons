@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.HttpClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -131,7 +132,7 @@ public class LeapBridgeHandlerDispatchTest {
     public void setUp() {
         when(bridge.getUID()).thenReturn(new ThingUID("lutron:leapbridge:test"));
         setBridgeStatus(ThingStatus.OFFLINE, STATUS_INITIALIZING);
-        handler = new LeapBridgeHandler(bridge);
+        handler = new LeapBridgeHandler(bridge, mock(HttpClient.class), (self, file) -> null);
         handler.setCallback(callback);
         parser = new LeapMessageParser(handler);
     }
