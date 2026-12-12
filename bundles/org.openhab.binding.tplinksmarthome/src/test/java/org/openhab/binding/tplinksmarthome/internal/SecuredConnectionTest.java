@@ -222,6 +222,19 @@ public class SecuredConnectionTest {
     }
 
     @Test
+    public void testStopsTheSwitchToSmartJsonWhenClosedMeanwhile() {
+        SecuredConnection connection = connection(true, Optional.empty());
+        transports.answer = request -> {
+            connection.close();
+            return "{\"error_code\":-1010}";
+        };
+
+        assertThrows(ConnectionClosedException.class, () -> connection.sendCommand(Commands.getSysinfo()));
+        assertEquals(1, transports.requests.size());
+        assertEquals(1, transports.closed);
+    }
+
+    @Test
     public void testKeepsTheSessionAfterAFailureWhenTheDeviceAnsweredTheQuery() throws IOException {
         SecuredConnection connection = connection(true, Optional.of(device(false, Login.KLAP, 80)));
         transports.answer = request -> {

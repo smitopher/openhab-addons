@@ -118,6 +118,8 @@ public class SecuredConnection extends Connection {
     private volatile @Nullable Session session;
     // Incremented by close(), so a command in progress doesn't store a session that was opened before it
     private final AtomicInteger generation = new AtomicInteger();
+    // Makes storing a session atomic with close(), which must not wait for this object's lock
+    private final Object sessionLock = new Object();
     private long nextProbeAt;
     private long loginBlockedUntil;
     private String loginBlockedReason = "";
@@ -214,11 +216,10 @@ public class SecuredConnection extends Connection {
         Session active = session;
         if (active == null) {
             active = open();
-            if (openedIn != generation.get()) {
+            if (!store(openedIn, active)) {
                 active.transport().close();
                 throw new ConnectionClosedException();
             }
-            session = active;
         }
         try {
             final String response;
@@ -232,8 +233,9 @@ public class SecuredConnection extends Connection {
                         throw unsupported();
                     }
                     active = new Session(active.transport(), active.login(), true, active.probed());
-                    if (openedIn == generation.get()) {
-                        session = active;
+                    if (!store(openedIn, active)) {
+                        // close() already closed the transport of this session
+                        throw new ConnectionClosedException();
                     }
                     response = smartCommands.send(command, active.transport()::exchange);
                 } else {
@@ -263,6 +265,21 @@ public class SecuredConnection extends Connection {
                 close();
             }
             throw e;
+        }
+    }
+
+    /**
+     * Stores the session, unless the connection was closed since the command started.
+     *
+     * @return whether the session was stored
+     */
+    private boolean store(int openedIn, Session active) {
+        synchronized (sessionLock) {
+            if (openedIn != generation.get()) {
+                return false;
+            }
+            session = active;
+            return true;
         }
     }
 
@@ -316,9 +333,12 @@ public class SecuredConnection extends Connection {
 
     @Override
     public void close() {
-        generation.incrementAndGet();
-        final Session active = session;
-        session = null;
+        final Session active;
+        synchronized (sessionLock) {
+            generation.incrementAndGet();
+            active = session;
+            session = null;
+        }
         if (active != null) {
             active.transport().close();
         }
