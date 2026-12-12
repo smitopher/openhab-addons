@@ -239,6 +239,8 @@ public class LeapMessageParser {
             logger.trace("MessageBodyType: {}", messageBodyType);
             JsonObject body = message.get("Body").getAsJsonObject();
 
+            // The tag of the request that this response completes; later pages carry tags of the binding's own
+            String requestTag = earlier != null ? earlier.requestTag() : clientTag;
             if (pageable) {
                 PagedBody pages = earlier;
                 earlier = null;
@@ -251,7 +253,7 @@ public class LeapMessageParser {
                 logger.debug("Response for {} holds only the first page; further pages are not requested",
                         headerObj.url);
             }
-            dispatchBody(messageBodyType, body);
+            dispatchBody(messageBodyType, body, requestTag);
         } catch (JsonParseException | IllegalStateException | UnsupportedOperationException e) {
             logger.debug("Error parsing message: {}", e.getMessage());
             if (earlier != null) {
@@ -262,7 +264,11 @@ public class LeapMessageParser {
         }
     }
 
-    private void dispatchBody(String messageBodyType, JsonObject body) {
+    /**
+     * @param requestTag the tag of the request that the body answers in full, or null if the body is a push, an
+     *            untagged response or a part of a list
+     */
+    private void dispatchBody(String messageBodyType, JsonObject body, @Nullable String requestTag) {
         switch (messageBodyType) {
             case "OnePingResponse":
                 parseOnePingResponse(body);
@@ -286,7 +292,7 @@ public class LeapMessageParser {
                 parseOneDeviceStatus(body);
                 break;
             case "MultipleDeviceStatus":
-                parseMultipleDeviceStatus(body);
+                parseMultipleDeviceStatus(body, requestTag);
                 break;
             case "MultipleAreaDefinition":
                 parseMultipleAreaDefinition(body);
@@ -358,8 +364,9 @@ public class LeapMessageParser {
         }
 
         String nextTag = PAGE_TAG_PREFIX + UUID.randomUUID();
+        String requestTag = earlier != null ? earlier.requestTag() : header.clientTag;
         pagedBodies.put(nextTag,
-                new PagedBody(messageBodyType, list.getKey(), items, clock.instant().plus(PAGE_TIMEOUT)));
+                new PagedBody(messageBodyType, list.getKey(), items, clock.instant().plus(PAGE_TIMEOUT), requestTag));
         logger.trace("Requesting next page of {} after {} objects", url, items.size());
         callback.sendRequest(Request.nextPage(url, paging.getAsJsonObject(), nextTag));
         return null;
@@ -382,10 +389,12 @@ public class LeapMessageParser {
     private void dispatchPages(PagedBody pages) {
         JsonObject body = new JsonObject();
         body.add(pages.member(), pages.items());
-        dispatchBody(pages.messageBodyType(), body);
+        // Only the pages received so far, so not the complete answer to the request
+        dispatchBody(pages.messageBodyType(), body, null);
     }
 
-    private record PagedBody(String messageBodyType, String member, JsonArray items, Instant deadline) {
+    private record PagedBody(String messageBodyType, String member, JsonArray items, Instant deadline,
+            @Nullable String requestTag) {
     }
 
     private @Nullable <T extends AbstractMessageBody> T parseBodySingle(JsonObject messageBody, String memberName,
@@ -467,8 +476,14 @@ public class LeapMessageParser {
         }
     }
 
-    private void parseMultipleDeviceStatus(JsonObject messageBody) {
-        callback.handleDeviceStatuses(parseBodyMultiple(messageBody, "DeviceStatuses", DeviceStatus.class));
+    private void parseMultipleDeviceStatus(JsonObject messageBody, @Nullable String requestTag) {
+        List<DeviceStatus> statuses = parseBodyMultiple(messageBody, "DeviceStatuses", DeviceStatus.class);
+        if (requestTag != null && requestTag.startsWith(Request.DEVICE_STATUS_TAG_PREFIX)) {
+            callback.handleDeviceStatuses(statuses);
+        } else {
+            // A push lists only the devices that changed, so it says nothing about the devices it leaves out
+            statuses.forEach(callback::handleDeviceStatus);
+        }
     }
 
     /**
