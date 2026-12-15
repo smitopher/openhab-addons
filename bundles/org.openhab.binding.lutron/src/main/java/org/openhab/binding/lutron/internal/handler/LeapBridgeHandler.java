@@ -137,6 +137,7 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     private static final long KEEPALIVE_TIMEOUT_SECONDS = 30;
     // Battery levels change slowly, and it is not known whether the bridge reports a change to subscribers
     private static final String PAIRING_THREAD_POOL = "lutron-leap-pairing";
+    private static final String PAIRING_BUTTON = "the small black button on the back of a Caseta bridge, or the Program button of a RadioRA 3 processor";
     private static final String CONFIG_KEYSTORE = "keystore";
     private static final String CONFIG_KEYSTORE_PASSWORD = "keystorePassword";
     private static final String CONFIG_CERT_VALIDATE = "certValidate";
@@ -288,7 +289,7 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         }
         int port = config.port;
         if (pairing != null) {
-            return "Pairing is already running. Press the small black button on the back of the bridge.";
+            return "Pairing is already running. Press " + PAIRING_BUTTON + ".";
         }
         // Pairing replaces the key store, so a file that another bridge uses would break that bridge
         Path file = pairingKeystoreFile(config).toAbsolutePath().normalize();
@@ -301,7 +302,8 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         pairing = newPairing;
         long lifecycle = lifecycleGeneration;
         ThreadPoolManager.getPool(PAIRING_THREAD_POOL).execute(() -> runPairing(newPairing, address, port, lifecycle));
-        return "Pairing started. Press the small black button on the back of the bridge within 3 minutes.";
+        return "Pairing started. Within 3 minutes, press " + PAIRING_BUTTON
+                + ". The Thing goes online when pairing succeeds.";
     }
 
     // Lets tests replace the network part of pairing
