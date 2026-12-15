@@ -168,7 +168,9 @@ The binding can pair with the bridge itself, so no other tools are needed:
 1. Add a leapbridge Thing and set its `ipAddress`. Leave `keystore` and `keystorePassword` empty.
    The Thing shows "Not paired" until pairing is done.
 1. Run the Thing's **Pair** action, either in the UI (open the Thing, then use its action menu) or from a rule.
-1. Within 3 minutes, press the small black button on the back of the bridge.
+1. Within 3 minutes, press the pairing button: the small black button on the back of a Caseta bridge, or the Program button of a RadioRA 3 processor.
+   The bridge may show no sign that it accepted the press.
+   The Thing goes online when pairing succeeds.
 
 The binding then writes a key store to `$OPENHAB_USERDATA/lutron/`, sets `keystore` and `keystorePassword`, and connects.
 If `keystore` and `keystorePassword` are already set, the binding writes the key store to that file with that password instead.
