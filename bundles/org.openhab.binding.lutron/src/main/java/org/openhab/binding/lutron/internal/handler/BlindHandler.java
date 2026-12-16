@@ -37,6 +37,7 @@ import org.slf4j.LoggerFactory;
  * Handler responsible for communicating with Lutron blinds
  *
  * @author Bob Adair - Initial contribution based on Alan Tong's DimmerHandler
+ * @author Christopher Smith - Battery status
  */
 public class BlindHandler extends LutronHandler {
     private static final Integer PARAMETER_POSITION_UPDATE = 2; // undocumented in integration protocol guide
@@ -82,6 +83,8 @@ public class BlindHandler extends LutronHandler {
     @Override
     protected void initDeviceState() {
         logger.debug("Initializing device state for Shade {}", getIntegrationId());
+        removeUnsupportedLowBattery();
+        refreshBatteryLevel();
         Bridge bridge = getBridge();
         if (bridge == null) {
             logger.debug("Bridge unavailable for Thing: {}", thing.getUID());
@@ -102,6 +105,8 @@ public class BlindHandler extends LutronHandler {
             queryOutput(TargetType.BLIND, OutputCommand.ACTION_LIFTLEVEL);
         } else if (channelUID.getId().equals(CHANNEL_BLINDTILTLEVEL)) {
             queryOutput(TargetType.BLIND, OutputCommand.ACTION_TILTLEVEL);
+        } else if (channelUID.getId().equals(CHANNEL_LOW_BATTERY)) {
+            refreshBatteryLevel();
         }
     }
 
@@ -111,7 +116,14 @@ public class BlindHandler extends LutronHandler {
             handleLiftCommand(command);
         } else if (channelUID.getId().equals(CHANNEL_BLINDTILTLEVEL)) {
             handleTiltCommand(command);
+        } else if (channelUID.getId().equals(CHANNEL_LOW_BATTERY) && command instanceof RefreshType) {
+            refreshBatteryLevel();
         }
+    }
+
+    @Override
+    void handleBatteryLevel(String level) {
+        updateOptionalLowBattery(level);
     }
 
     private void handleLiftCommand(Command command) {

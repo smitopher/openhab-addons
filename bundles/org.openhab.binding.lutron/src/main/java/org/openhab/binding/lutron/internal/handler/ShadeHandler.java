@@ -12,6 +12,7 @@
  */
 package org.openhab.binding.lutron.internal.handler;
 
+import static org.openhab.binding.lutron.internal.LutronBindingConstants.CHANNEL_LOW_BATTERY;
 import static org.openhab.binding.lutron.internal.LutronBindingConstants.CHANNEL_SHADELEVEL;
 
 import java.math.BigDecimal;
@@ -37,6 +38,7 @@ import org.slf4j.LoggerFactory;
  * Handler responsible for communicating with a Lutron Sivoia QS shade
  *
  * @author Bob Adair - Initial contribution based on Alan Tong's DimmerHandler
+ * @author Christopher Smith - Battery status
  */
 @NonNullByDefault
 public class ShadeHandler extends LutronHandler {
@@ -77,6 +79,8 @@ public class ShadeHandler extends LutronHandler {
     @Override
     protected void initDeviceState() {
         logger.debug("Initializing device state for Shade {}", getIntegrationId());
+        removeUnsupportedLowBattery();
+        refreshBatteryLevel();
         Bridge bridge = getBridge();
         if (bridge == null) {
             logger.debug("Bridge unavailable for Thing: {}", thing.getUID());
@@ -94,6 +98,8 @@ public class ShadeHandler extends LutronHandler {
         // Refresh state when new item is linked.
         if (channelUID.getId().equals(CHANNEL_SHADELEVEL)) {
             queryOutput(TargetType.SHADE, OutputCommand.ACTION_ZONELEVEL);
+        } else if (channelUID.getId().equals(CHANNEL_LOW_BATTERY)) {
+            refreshBatteryLevel();
         }
     }
 
@@ -124,7 +130,14 @@ public class ShadeHandler extends LutronHandler {
             } else if (command instanceof RefreshType) {
                 queryOutput(TargetType.SHADE, OutputCommand.ACTION_ZONELEVEL);
             }
+        } else if (channelUID.getId().equals(CHANNEL_LOW_BATTERY) && command instanceof RefreshType) {
+            refreshBatteryLevel();
         }
+    }
+
+    @Override
+    void handleBatteryLevel(String level) {
+        updateOptionalLowBattery(level);
     }
 
     @Override

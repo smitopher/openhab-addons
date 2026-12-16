@@ -668,6 +668,11 @@ The value of _shadelevel_ for a motor will likewise always be either 0% or 100%,
 **Note:** While a shade is moving to a specific level because of a Percent command, the system will report the target level for the shade rather than the actual current level.
 While a shade is moving because of an Up or Down command, it will report the previous level until it stops moving.
 
+On a Caseta Smart Bridge, a battery-powered shade also gets a `lowBattery` channel, which works as on a pico.
+The channel appears when the bridge first reports a good or low battery for the shade, so wired shades never get one.
+It is removed when the shade moves to a processor or an ipbridge.
+Shade battery levels have not been tested with real shades.
+
 Thing configuration file example:
 
 ```java
@@ -693,6 +698,8 @@ While a blind is moving because of an Up or Down command, it will report the pre
 
 On a leapbridge, the _blindtiltlevel_ channel accepts only Percent and Refresh commands, because LEAP has no commands to raise, lower or stop the tilt.
 Tilt-only wood blinds and processor zones with tilt control are discovered as venetian blinds.
+
+On a Caseta Smart Bridge, a battery-powered blind gets a `lowBattery` channel in the same way as a shade.
 
 **Note:** Support for Sivoia QS blinds is new and has been through very limited testing.
 Please comment on your use of it in the openHAB community forum.
@@ -813,6 +820,7 @@ The following is a summary of channels for all RadioRA 2 binding things:
 | keypads(except pico) | led*             | Switch             | LED indicator for the associated button                             |
 | vcrx                 | cci*             | Contact            | Contact closure input on/off status                                 |
 | shade                | shadelevel       | Rollershutter      | Level of the shade (100% = full open)                               |
+| shade/blind (Caseta) | lowBattery       | Switch             | ON when the battery is low (battery-powered shades only)            |
 | blind                | blindliftlevel   | Rollershutter      | Level of the blind (100% = full open)                               |
 | blind                | blindtiltlevel   | Rollershutter      | Tilt of the blind slats                                             |
 | greenmode            | step             | Number             | Get/set active green mode step number                               |
@@ -851,6 +859,7 @@ Appropriate channels will be created automatically by the keypad, ttkeypad, intl
 |shade      |shadelevel     |PercentType   |PercentType, UpDownType, StopMoveType.STOP, RefreshType|
 |blind      |blindliftlevel |PercentType   |PercentType, UpDownType, StopMoveType.STOP, RefreshType|
 |           |blindtiltlevel |PercentType   |PercentType, UpDownType, StopMoveType.STOP, RefreshType|
+|shade/blind|lowBattery     |OnOffType     |RefreshType (_readonly_)                               |
 |greenmode  |step           |DecimalType   |DecimalType, OnOffType (ON=2,OFF=1), RefreshType       |
 |timeclock  |clockmode      |DecimalType   |DecimalType, RefreshType                               |
 |           |sunrise        |DateTimeType  |RefreshType (_readonly_)                               |

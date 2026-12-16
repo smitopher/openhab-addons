@@ -12,6 +12,8 @@
  */
 package org.openhab.binding.lutron.internal.handler;
 
+import static org.openhab.binding.lutron.internal.LutronBindingConstants.CHANNEL_LOW_BATTERY;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.lutron.internal.protocol.DeviceCommand;
@@ -25,12 +27,19 @@ import org.openhab.binding.lutron.internal.protocol.TimeclockCommand;
 import org.openhab.binding.lutron.internal.protocol.lip.LutronCommandType;
 import org.openhab.binding.lutron.internal.protocol.lip.LutronOperation;
 import org.openhab.binding.lutron.internal.protocol.lip.TargetType;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.thing.Bridge;
+import org.openhab.core.thing.Channel;
+import org.openhab.core.thing.ChannelUID;
+import org.openhab.core.thing.DefaultSystemChannelTypeProvider;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.binding.BaseThingHandler;
+import org.openhab.core.thing.binding.builder.ChannelBuilder;
+import org.openhab.core.types.State;
+import org.openhab.core.types.UnDefType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,6 +49,7 @@ import org.slf4j.LoggerFactory;
  * @author Allan Tong - Initial contribution
  * @author Bob Adair - Added additional commands and methods for status and state management. Added TargetType to
  *         LutronCommand for LEAP bridge.
+ * @author Christopher Smith - Battery status
  */
 @NonNullByDefault
 public abstract class LutronHandler extends BaseThingHandler {
@@ -84,6 +94,80 @@ public abstract class LutronHandler extends BaseThingHandler {
         } else if (bridgeStatusInfo.getStatus() == ThingStatus.OFFLINE) {
             updateStatus(ThingStatusDetail.BRIDGE_OFFLINE);
             thingOfflineNotify();
+        }
+    }
+
+    /**
+     * Handles a LEAP battery level of the device: Low, Good or Unknown. Only battery-powered devices use it.
+     */
+    void handleBatteryLevel(String level) {
+    }
+
+    /**
+     * Whether the bridge of this Thing reports battery levels: true on a Caseta LEAP bridge, false on a processor or
+     * another bridge type, and null while the bridge handler is missing or a LEAP bridge does not yet know its system
+     * type.
+     */
+    protected @Nullable Boolean bridgeReportsBatteryLevels() {
+        LutronBridgeHandler bridgeHandler = getBridgeHandler();
+        if (bridgeHandler instanceof LeapBridgeHandler leapBridge) {
+            return leapBridge.reportsBatteryLevels();
+        }
+        return bridgeHandler == null ? null : Boolean.FALSE;
+    }
+
+    protected boolean hasLowBatteryChannel() {
+        return getThing().getChannel(CHANNEL_LOW_BATTERY) != null;
+    }
+
+    protected Channel createLowBatteryChannel() {
+        return ChannelBuilder.create(new ChannelUID(getThing().getUID(), CHANNEL_LOW_BATTERY), "Switch")
+                .withType(DefaultSystemChannelTypeProvider.SYSTEM_CHANNEL_LOW_BATTERY.getUID()).build();
+    }
+
+    protected static State lowBatteryState(String level) {
+        return switch (level) {
+            case "Low" -> OnOffType.ON;
+            case "Good" -> OnOffType.OFF;
+            default -> UnDefType.UNDEF;
+        };
+    }
+
+    /**
+     * Sends the battery level that the bridge last reported for this device to {@link #handleBatteryLevel}.
+     */
+    protected void refreshBatteryLevel() {
+        if (getBridgeHandler() instanceof LeapBridgeHandler leapBridge) {
+            String level = leapBridge.getBatteryLevel(getIntegrationId());
+            if (level != null) {
+                handleBatteryLevel(level);
+            }
+        }
+    }
+
+    /**
+     * Updates the low battery channel of a device that may or may not run on batteries, such as a shade. The channel
+     * is added when the bridge first reports a known level, so a wired device never gets one.
+     */
+    protected void updateOptionalLowBattery(String level) {
+        boolean hasChannel = hasLowBatteryChannel();
+        if (!hasChannel && lowBatteryState(level) != UnDefType.UNDEF
+                && Boolean.TRUE.equals(bridgeReportsBatteryLevels())) {
+            updateThing(editThing().withChannel(createLowBatteryChannel()).build());
+            hasChannel = true;
+        }
+        if (hasChannel) {
+            updateState(CHANNEL_LOW_BATTERY, lowBatteryState(level));
+        }
+    }
+
+    /**
+     * Removes the optional low battery channel once the bridge is known not to report battery levels, for example
+     * after the Thing moved to another bridge.
+     */
+    protected void removeUnsupportedLowBattery() {
+        if (Boolean.FALSE.equals(bridgeReportsBatteryLevels()) && hasLowBatteryChannel()) {
+            updateThing(editThing().withoutChannel(new ChannelUID(getThing().getUID(), CHANNEL_LOW_BATTERY)).build());
         }
     }
 

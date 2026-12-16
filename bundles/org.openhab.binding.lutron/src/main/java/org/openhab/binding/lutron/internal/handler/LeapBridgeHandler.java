@@ -1461,15 +1461,16 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
             return;
         }
         batteryLevels.put(deviceId, level);
-        if (findThingHandler(deviceId) instanceof PicoKeypadHandler pico) {
-            pico.handleBatteryLevel(level);
+        LutronHandler handler = findThingHandler(deviceId);
+        if (handler != null) {
+            handler.handleBatteryLevel(level);
         }
     }
 
     /**
      * Replaces the battery levels with those of a complete status list. A device that the list leaves out, or reports
-     * without a battery level, has an unknown level, so a Pico that the bridge no longer reports does not keep showing
-     * its last level.
+     * without a battery level, has an unknown level, so a device that the bridge no longer reports does not keep
+     * showing its last level.
      */
     @Override
     public void handleDeviceStatuses(List<DeviceStatus> deviceStatuses) {
@@ -1484,8 +1485,12 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         batteryLevels.keySet().retainAll(reported);
         batteryLevelsRead = true;
         for (LutronHandler child : childHandlers) {
-            if (child instanceof PicoKeypadHandler pico && !reported.contains(pico.getIntegrationId())) {
-                pico.handleBatteryLevel(UNKNOWN_BATTERY_LEVEL);
+            try {
+                if (!reported.contains(child.getIntegrationId())) {
+                    child.handleBatteryLevel(UNKNOWN_BATTERY_LEVEL);
+                }
+            } catch (IllegalStateException e) {
+                logger.trace("Skipping {} without a valid configuration", child.getThing().getUID());
             }
         }
     }

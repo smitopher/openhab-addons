@@ -22,16 +22,11 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.lutron.internal.discovery.project.ComponentType;
 import org.openhab.binding.lutron.internal.keypadconfig.KeypadConfigPico;
-import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.ChannelUID;
-import org.openhab.core.thing.DefaultSystemChannelTypeProvider;
 import org.openhab.core.thing.Thing;
-import org.openhab.core.thing.binding.builder.ChannelBuilder;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
-import org.openhab.core.types.State;
-import org.openhab.core.types.UnDefType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -98,16 +93,8 @@ public class PicoKeypadHandler extends BaseKeypadHandler {
      */
     @Override
     protected List<Channel> extraChannels() {
-        if (!(getBridgeHandler() instanceof LeapBridgeHandler leapBridge)) {
-            return List.of();
-        }
-        Boolean reports = leapBridge.reportsBatteryLevels();
-        if (!(reports != null ? reports : hasLowBatteryChannel())) {
-            return List.of();
-        }
-        ChannelUID channelUID = new ChannelUID(getThing().getUID(), CHANNEL_LOW_BATTERY);
-        return List.of(ChannelBuilder.create(channelUID, "Switch")
-                .withType(DefaultSystemChannelTypeProvider.SYSTEM_CHANNEL_LOW_BATTERY.getUID()).build());
+        Boolean reports = bridgeReportsBatteryLevels();
+        return (reports != null ? reports : hasLowBatteryChannel()) ? List.of(createLowBatteryChannel()) : List.of();
     }
 
     @Override
@@ -142,28 +129,11 @@ public class PicoKeypadHandler extends BaseKeypadHandler {
         super.channelLinked(channelUID);
     }
 
-    private boolean hasLowBatteryChannel() {
-        return getThing().getChannel(CHANNEL_LOW_BATTERY) != null;
-    }
-
-    private void refreshBatteryLevel() {
-        if (getBridgeHandler() instanceof LeapBridgeHandler leapBridge) {
-            String level = leapBridge.getBatteryLevel(integrationId);
-            if (level != null) {
-                handleBatteryLevel(level);
-            }
-        }
-    }
-
     /**
      * Updates the low battery channel from a LEAP battery level: Low, Good or Unknown.
      */
+    @Override
     void handleBatteryLevel(String level) {
-        State state = switch (level) {
-            case "Low" -> OnOffType.ON;
-            case "Good" -> OnOffType.OFF;
-            default -> UnDefType.UNDEF;
-        };
-        updateState(CHANNEL_LOW_BATTERY, state);
+        updateState(CHANNEL_LOW_BATTERY, lowBatteryState(level));
     }
 }

@@ -881,6 +881,26 @@ class LeapBridgeHandlerTest {
     }
 
     @Test
+    void shadesGetTheBatteryLevelsOfTheirDevices() {
+        ShadeHandler reported = mock(ShadeHandler.class);
+        when(reported.getIntegrationId()).thenReturn(7);
+        handler.childHandlerInitialized(reported, mock(Thing.class));
+        ShadeHandler wired = mock(ShadeHandler.class);
+        when(wired.getIntegrationId()).thenReturn(8);
+        handler.childHandlerInitialized(wired, mock(Thing.class));
+
+        new LeapMessageParser(handler).handleMessage("""
+                {"CommuniqueType":"ReadResponse","Header":{"MessageBodyType":"MultipleDeviceStatus",\
+                "StatusCode":"200 OK","Url":"/device/status","ClientTag":"openhab-device-status-1"},\
+                "Body":{"DeviceStatuses":[\
+                {"href":"/device/7/status","Device":{"href":"/device/7"},"BatteryStatus":{"LevelState":"Low"}},\
+                {"href":"/device/8/status","Device":{"href":"/device/8"}}]}}""");
+
+        verify(reported).handleBatteryLevel("Low");
+        verify(wired).handleBatteryLevel("Unknown");
+    }
+
+    @Test
     void picoThatALaterReadLeavesOutGetsAnUnknownLevel() {
         PicoKeypadHandler pico = mock(PicoKeypadHandler.class);
         when(pico.getIntegrationId()).thenReturn(3);
