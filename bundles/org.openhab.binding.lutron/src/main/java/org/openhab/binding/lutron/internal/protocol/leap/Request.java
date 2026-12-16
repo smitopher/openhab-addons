@@ -172,6 +172,14 @@ public class Request {
         return request(CommuniqueType.READREQUEST, "/area");
     }
 
+    /**
+     * Reads the Integration Protocol (LIP) IDs of the devices and zones. Only Caseta Smart Bridge Pro and RadioRA 2
+     * Select bridges answer it.
+     */
+    public static String getLipIdList() {
+        return request(CommuniqueType.READREQUEST, "/server/2/id");
+    }
+
     public static String getOccupancyGroups() {
         return request(CommuniqueType.READREQUEST, "/occupancygroup");
     }

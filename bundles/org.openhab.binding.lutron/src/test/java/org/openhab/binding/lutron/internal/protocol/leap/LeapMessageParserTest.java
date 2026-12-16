@@ -31,6 +31,7 @@ import org.mockito.ArgumentCaptor;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Area;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.AwayStatus;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.DeviceStatus;
+import org.openhab.binding.lutron.internal.protocol.leap.dto.LipIdList;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -65,6 +66,25 @@ class LeapMessageParserTest {
         public Instant instant() {
             return now;
         }
+    }
+
+    @Test
+    void lipIdListIsDispatched() {
+        parser.handleMessage("""
+                {"CommuniqueType":"ReadResponse","Header":{"MessageBodyType":"OneLIPIdListDefinition",\
+                "StatusCode":"200 OK","Url":"/server/2/id"},"Body":{"LIPIdList":{\
+                "Devices":[{"Name":"Smart Bridge 2","ID":1,"Buttons":[{"Name":"Arriving Home","Number":1}]},\
+                {"Name":"Pico","ID":10,"Area":{"Name":"Porch"},"Buttons":[{"Number":2},{"Number":4}]}],\
+                "Zones":[{"Name":"Den Lamp","ID":2,"Area":{"Name":"Den"}}]}}}""");
+
+        ArgumentCaptor<LipIdList> captor = ArgumentCaptor.forClass(LipIdList.class);
+        verify(callback).handleLipIdList(captor.capture());
+        LipIdList list = captor.getValue();
+        assertEquals(2, list.devices.size());
+        assertNull(list.devices.get(0).area);
+        assertEquals(10, list.devices.get(1).id);
+        assertEquals("Porch", list.devices.get(1).area.name);
+        assertEquals("Den Lamp", list.zones.get(0).name);
     }
 
     @Test

@@ -158,6 +158,9 @@ It uses the LEAP protocol over SSL, which is an undocumented protocol supported 
 If you need this useful feature, you should use ipbridge instead.
 You can use both ipbridge and leapbridge at the same time, but each device should only be configured through one bridge.
 You should also be aware that LEAP and LIP integration IDs for the same device can be different.
+On a Caseta Smart Bridge Pro or an RA2 Select main repeater, the leapbridge reads the LIP integration IDs from the bridge.
+It shows each one as the `lipIntegrationId` property of the Thing, which helps to move Things from an ipbridge to the leapbridge.
+The bridge lists LIP IDs by area and name only, so a device that shares its name with another device in the same area gets no `lipIntegrationId`.
 On RadioRA 3, HomeWorks QSX and Athena processors, discovery also reads the zones of each area.
 A zone that belongs to no device of its own, such as a panel load, is discovered with its zone ID as the integration ID.
 

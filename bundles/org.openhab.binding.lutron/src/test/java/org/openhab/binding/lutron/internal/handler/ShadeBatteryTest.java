@@ -135,6 +135,17 @@ class ShadeBatteryTest {
         verify(callback, times(2)).stateUpdated(lowBattery(type), OnOffType.ON);
     }
 
+    @Test
+    void lipIntegrationIdIsShownAsAProperty() {
+        LutronHandler handler = createHandler("shade", false);
+
+        handler.updateLipIntegrationId(11);
+        assertEquals("11", handler.getThing().getProperties().get("lipIntegrationId"));
+
+        handler.updateLipIntegrationId(null);
+        assertFalse(handler.getThing().getProperties().containsKey("lipIntegrationId"));
+    }
+
     private static ChannelUID lowBattery(String type) {
         return new ChannelUID(new ThingUID("lutron", type, "test"), "lowBattery");
     }

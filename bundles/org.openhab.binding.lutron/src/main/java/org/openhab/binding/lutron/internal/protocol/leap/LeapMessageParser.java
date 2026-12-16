@@ -37,6 +37,7 @@ import org.openhab.binding.lutron.internal.protocol.leap.dto.DeviceStatus;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.ExceptionDetail;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Header;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.LedStatus;
+import org.openhab.binding.lutron.internal.protocol.leap.dto.LipIdList;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.OccupancyGroup;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.OccupancyGroupStatus;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Project;
@@ -339,6 +340,12 @@ public class LeapMessageParser {
             case "MultipleButtonGroupExpandedDefinition":
                 callback.handleMultipleButtonGroupExpandedDefinition(
                         parseBodyMultiple(body, "ButtonGroupsExpanded", ButtonGroupExpanded.class));
+                break;
+            case "OneLIPIdListDefinition":
+                LipIdList lipIdList = parseBodySingle(body, "LIPIdList", LipIdList.class);
+                if (lipIdList != null) {
+                    callback.handleLipIdList(lipIdList);
+                }
                 break;
             case "OneLEDStatus":
                 LedStatus ledStatus = parseBodySingle(body, "LEDStatus", LedStatus.class);

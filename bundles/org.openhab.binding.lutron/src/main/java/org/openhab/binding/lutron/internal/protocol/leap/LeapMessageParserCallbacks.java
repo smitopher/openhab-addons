@@ -23,6 +23,7 @@ import org.openhab.binding.lutron.internal.protocol.leap.dto.ButtonStatus;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Device;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.DeviceStatus;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.LedStatus;
+import org.openhab.binding.lutron.internal.protocol.leap.dto.LipIdList;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.OccupancyGroup;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Project;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.VirtualButton;
@@ -90,4 +91,9 @@ public interface LeapMessageParserCallbacks {
      * for the subscription lists only the devices that changed, and goes to {@link #handleDeviceStatus} instead.
      */
     void handleDeviceStatuses(List<DeviceStatus> deviceStatuses);
+
+    /**
+     * Handles the Integration Protocol (LIP) IDs of the devices and zones, read from /server/2/id.
+     */
+    void handleLipIdList(LipIdList lipIdList);
 }

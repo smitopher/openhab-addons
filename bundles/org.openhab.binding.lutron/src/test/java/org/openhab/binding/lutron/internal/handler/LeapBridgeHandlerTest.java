@@ -880,6 +880,65 @@ class LeapBridgeHandlerTest {
         assertEquals("Unknown", handler.getBatteryLevel(4));
     }
 
+    private static final String CASETA_LIP_DEVICES = """
+            {"CommuniqueType":"ReadResponse","Header":{"MessageBodyType":"MultipleDeviceDefinition",\
+            "StatusCode":"200 OK","Url":"/device"},"Body":{"Devices":[\
+            {"href":"/device/1","Name":"Smart Bridge 2","FullyQualifiedName":["Smart Bridge 2"],\
+            "DeviceType":"SmartBridge"},\
+            {"href":"/device/4","Name":"Den Lamp","FullyQualifiedName":["Den","Den Lamp"],\
+            "DeviceType":"PlugInDimmer","AssociatedArea":{"href":"/area/3"},"LocalZones":[{"href":"/zone/2"}]},\
+            {"href":"/device/26","Name":"Pico","FullyQualifiedName":["Porch","Pico"],\
+            "DeviceType":"Pico3ButtonRaiseLower","AssociatedArea":{"href":"/area/14"}},\
+            {"href":"/device/27","Name":"Shades Pico","FullyQualifiedName":["Den","Shades Pico"],\
+            "DeviceType":"Pico3ButtonRaiseLower","AssociatedArea":{"href":"/area/3"}},\
+            {"href":"/device/30","Name":"Shades Pico","FullyQualifiedName":["Office","Shades Pico"],\
+            "DeviceType":"Pico3ButtonRaiseLower","AssociatedArea":{"href":"/area/11"}}%s]}}""";
+
+    private static final String LIP_ID_LIST = """
+            {"CommuniqueType":"ReadResponse","Header":{"MessageBodyType":"OneLIPIdListDefinition",\
+            "StatusCode":"200 OK","Url":"/server/2/id"},"Body":{"LIPIdList":{\
+            "Devices":[{"Name":"Smart Bridge 2","ID":1,"Buttons":[{"Name":"Arriving Home","Number":1}]},\
+            {"Name":"Pico","ID":10,"Area":{"Name":"Porch"},"Buttons":[{"Number":2}]},\
+            {"Name":"Shades Pico","ID":11,"Area":{"Name":"Den"},"Buttons":[{"Number":2}]},\
+            {"Name":"Shades Pico","ID":15,"Area":{"Name":"Office"},"Buttons":[{"Number":2}]}],\
+            "Zones":[{"Name":"Den Lamp","ID":2,"Area":{"Name":"Den"}}%s]}}}""";
+
+    @Test
+    void lipIdsAreMatchedToDevicesByAreaAndName() {
+        LutronHandler pico = mock(LutronHandler.class);
+        when(pico.getIntegrationId()).thenReturn(26);
+        handler.childHandlerInitialized(pico, mock(Thing.class));
+        LeapMessageParser parser = new LeapMessageParser(handler);
+
+        parser.handleMessage(CASETA_LIP_DEVICES.formatted(""));
+        verify(pico, never()).updateLipIntegrationId(any());
+        parser.handleMessage(LIP_ID_LIST.formatted(""));
+
+        assertEquals(Map.of(1, 1, 4, 2, 26, 10, 27, 11, 30, 15), handler.getLipIds());
+        verify(pico).updateLipIntegrationId(10);
+
+        LutronHandler dimmer = mock(LutronHandler.class);
+        when(dimmer.getIntegrationId()).thenReturn(4);
+        handler.childHandlerInitialized(dimmer, mock(Thing.class));
+        verify(dimmer).updateLipIntegrationId(2);
+        LutronHandler unlisted = mock(LutronHandler.class);
+        when(unlisted.getIntegrationId()).thenReturn(40);
+        handler.childHandlerInitialized(unlisted, mock(Thing.class));
+        verify(unlisted).updateLipIntegrationId(null);
+    }
+
+    @Test
+    void namesThatOccurTwiceInAnAreaGetNoLipId() {
+        LeapMessageParser parser = new LeapMessageParser(handler);
+        parser.handleMessage(CASETA_LIP_DEVICES.formatted("""
+                ,{"href":"/device/38","Name":"Shades Pico","FullyQualifiedName":["Office","Shades Pico"],\
+                "DeviceType":"Pico2Button","AssociatedArea":{"href":"/area/11"}}"""));
+        parser.handleMessage(LIP_ID_LIST.formatted("""
+                ,{"Name":"Pico","ID":3,"Area":{"Name":"Porch"}}"""));
+
+        assertEquals(Map.of(1, 1, 4, 2, 27, 11), handler.getLipIds());
+    }
+
     @Test
     void shadesGetTheBatteryLevelsOfTheirDevices() {
         ShadeHandler reported = mock(ShadeHandler.class);

@@ -93,6 +93,7 @@ import org.openhab.binding.lutron.internal.protocol.leap.dto.ColorTuningStatus;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Device;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.DeviceStatus;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.LedStatus;
+import org.openhab.binding.lutron.internal.protocol.leap.dto.LipIdList;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.OccupancyGroup;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Project;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.VirtualButton;
@@ -127,7 +128,7 @@ import org.slf4j.LoggerFactory;
  *
  * @author Bob Adair - Initial contribution
  * @author Cody Cutrer - Automatic connection recovery
- * @author Christopher Smith - Smart Away, battery status, processor zones, keypads and scene names
+ * @author Christopher Smith - Smart Away, battery status, processor zones, keypads and scene names, LIP IDs
  */
 @NonNullByDefault
 public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessageParserCallbacks {
@@ -236,6 +237,14 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     // Searched by the current integration ID, because an edit of a child changes its ID without a call to this handler
     private final CopyOnWriteArrayList<LutronHandler> childHandlers = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<OGroupHandler> groupHandlers = new CopyOnWriteArrayList<>();
+
+    // The LIP ID list has no hrefs, so devices are matched to its entries by area and name
+    private record NameInArea(String area, String name) {
+    }
+
+    private volatile Map<NameInArea, Integer> devicesByName = Map.of();
+    private volatile @Nullable LipIdList lipIdList;
+    private volatile Map<Integer, Integer> lipIds = Map.of();
     // Last battery level reported for each device, for handlers that initialize after the report
     private final Map<Integer, String> batteryLevels = new ConcurrentHashMap<>();
 
@@ -1100,6 +1109,12 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         }
         discoverUnclaimedZones();
 
+        if (!isProcessor) {
+            devicesByName = devicesByName(deviceList);
+            matchLipIds();
+            sendCommand(new LeapCommand(Request.getLipIdList()));
+        }
+
         if (isProcessor) {
             if (discoveryService != null) {
                 discoveryService.processOccupancySensorAreas(deviceList, areaIdToName);
@@ -1485,12 +1500,9 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         batteryLevels.keySet().retainAll(reported);
         batteryLevelsRead = true;
         for (LutronHandler child : childHandlers) {
-            try {
-                if (!reported.contains(child.getIntegrationId())) {
-                    child.handleBatteryLevel(UNKNOWN_BATTERY_LEVEL);
-                }
-            } catch (IllegalStateException e) {
-                logger.trace("Skipping {} without a valid configuration", child.getThing().getUID());
+            Integer integrationId = integrationIdOf(child);
+            if (integrationId != null && !reported.contains(integrationId)) {
+                child.handleBatteryLevel(UNKNOWN_BATTERY_LEVEL);
             }
         }
     }
@@ -1608,6 +1620,15 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
 
     private @Nullable OGroupHandler findGroupHandler(int integrationId) {
         return findHandler(groupHandlers, integrationId);
+    }
+
+    private @Nullable Integer integrationIdOf(LutronHandler handler) {
+        try {
+            return handler.getIntegrationId();
+        } catch (IllegalStateException e) {
+            logger.trace("Skipping {} without a valid configuration", handler.getThing().getUID());
+            return null;
+        }
     }
 
     private <T extends LutronHandler> @Nullable T findHandler(List<T> handlers, int integrationId) {
@@ -1730,9 +1751,98 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         if (childHandler instanceof OGroupHandler groupHandler) {
             groupHandlers.addIfAbsent(groupHandler);
         } else {
-            childHandlers.addIfAbsent((LutronHandler) childHandler);
+            LutronHandler handler = (LutronHandler) childHandler;
+            childHandlers.addIfAbsent(handler);
+            Integer integrationId = integrationIdOf(handler);
+            if (lipIdList != null && integrationId != null) {
+                handler.updateLipIntegrationId(lipIds.get(integrationId));
+            }
         }
         logger.trace("Registered child handler for {}", childThing.getUID());
+    }
+
+    @Override
+    public void handleLipIdList(LipIdList lipIdList) {
+        this.lipIdList = lipIdList;
+        matchLipIds();
+    }
+
+    /**
+     * Returns the LIP integration IDs of the devices, by LEAP device ID. Empty until the bridge answers the LIP ID
+     * list.
+     */
+    Map<Integer, Integer> getLipIds() {
+        return lipIds;
+    }
+
+    private Map<NameInArea, Integer> devicesByName(List<Device> deviceList) {
+        Map<NameInArea, Integer> devices = new HashMap<>();
+        Set<NameInArea> ambiguous = new HashSet<>();
+        for (Device device : deviceList) {
+            String name = device.name;
+            int deviceId = device.getDevice();
+            if (name == null || deviceId <= 0) {
+                continue;
+            }
+            // Caseta names a device by its area and its own name; the area list may not have arrived yet
+            String[] qualified = device.fullyQualifiedName;
+            String area;
+            if (qualified != null && qualified.length > 1) {
+                area = qualified[0];
+            } else {
+                synchronized (areaIdToNameLock) {
+                    area = areaIdToName.getOrDefault(device.getArea(), "");
+                }
+            }
+            NameInArea key = new NameInArea(area, name);
+            if (devices.putIfAbsent(key, deviceId) != null) {
+                ambiguous.add(key);
+            }
+        }
+        ambiguous.forEach(devices::remove);
+        return Map.copyOf(devices);
+    }
+
+    /**
+     * Matches the LIP ID list to the LEAP devices by area and name. Picos and the bridge are LIP devices, and dimmers
+     * and switches are LIP zones that carry the name of their device. Names that occur more than once are left out.
+     */
+    private void matchLipIds() {
+        LipIdList list = this.lipIdList;
+        if (list == null) {
+            return;
+        }
+        Map<NameInArea, Integer> lipByName = new HashMap<>();
+        Set<NameInArea> ambiguous = new HashSet<>();
+        for (List<LipIdList.Entry> entries : Arrays.asList(list.devices, list.zones)) {
+            for (LipIdList.Entry entry : Objects.requireNonNullElse(entries, List.<LipIdList.Entry> of())) {
+                String name = entry.name;
+                LipIdList.NamedArea area = entry.area;
+                String areaName = area != null && area.name != null ? area.name : "";
+                if (name == null || entry.id <= 0) {
+                    continue;
+                }
+                NameInArea key = new NameInArea(areaName, name);
+                if (lipByName.putIfAbsent(key, entry.id) != null) {
+                    ambiguous.add(key);
+                }
+            }
+        }
+        Map<Integer, Integer> matched = new HashMap<>();
+        devicesByName.forEach((key, deviceId) -> {
+            Integer lipId = lipByName.get(key);
+            if (lipId != null && !ambiguous.contains(key)) {
+                matched.put(deviceId, lipId);
+            }
+        });
+        logger.debug("Matched {} of {} LIP IDs to devices", matched.size(), lipByName.size());
+        lipIds = Map.copyOf(matched);
+        for (LutronHandler child : childHandlers) {
+            Integer integrationId = integrationIdOf(child);
+            if (integrationId != null) {
+                child.updateLipIntegrationId(matched.get(integrationId));
+            }
+        }
     }
 
     @Override

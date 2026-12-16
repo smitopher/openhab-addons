@@ -13,6 +13,7 @@
 package org.openhab.binding.lutron.internal.handler;
 
 import static org.openhab.binding.lutron.internal.LutronBindingConstants.CHANNEL_LOW_BATTERY;
+import static org.openhab.binding.lutron.internal.LutronBindingConstants.PROPERTY_LIP_INTEGRATION_ID;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -49,7 +50,7 @@ import org.slf4j.LoggerFactory;
  * @author Allan Tong - Initial contribution
  * @author Bob Adair - Added additional commands and methods for status and state management. Added TargetType to
  *         LutronCommand for LEAP bridge.
- * @author Christopher Smith - Battery status
+ * @author Christopher Smith - Battery status, LIP IDs
  */
 @NonNullByDefault
 public abstract class LutronHandler extends BaseThingHandler {
@@ -95,6 +96,16 @@ public abstract class LutronHandler extends BaseThingHandler {
             updateStatus(ThingStatusDetail.BRIDGE_OFFLINE);
             thingOfflineNotify();
         }
+    }
+
+    /**
+     * Shows the Integration Protocol (LIP) ID of the device on a LEAP bridge, which helps to move Things from an
+     * ipbridge.
+     *
+     * @param lipId the LIP ID, or null to remove the property when the bridge lists no LIP ID for the device
+     */
+    void updateLipIntegrationId(@Nullable Integer lipId) {
+        updateProperty(PROPERTY_LIP_INTEGRATION_ID, lipId == null ? null : String.valueOf(lipId));
     }
 
     /**
