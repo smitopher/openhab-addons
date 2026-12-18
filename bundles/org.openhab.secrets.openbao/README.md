@@ -1,0 +1,194 @@
+# OpenBao Secrets
+
+This add-on keeps the secrets of openHAB in [OpenBao](https://openbao.org), so that configuration files hold references instead of passwords.
+
+- `${SECRET:…}` reads a value from the KV version 2 engine of OpenBao.
+- `${ENCRYPTED:openbao/…}` holds a value that the Transit engine of OpenBao encrypted. The key never leaves OpenBao.
+
+openHAB connects to an OpenBao server that you run.
+The add-on uses only the API that OpenBao shares with HashiCorp Vault, so Vault may also work, but it is not tested.
+
+## Requirements
+
+- **Platform secure storage.**
+  openHAB logs in to OpenBao with an AppRole, and hardware must protect its `secret_id`.
+  Set a backend in Settings → System Services → Secrets Platform Storage, for example a TPM with `systemd-creds` or a YubiKey with `pkcs11`.
+  Without a backend, the add-on does not start.
+- **An OpenBao server with TLS.**
+  openHAB accepts `http` only for a server on the same host.
+
+## Configure OpenBao
+
+Run these commands as an OpenBao administrator.
+They use the default mounts and names of the add-on.
+
+Enable the engines, and create a Transit key with key derivation.
+A dev server (`bao server -dev`) already has KV version 2 at `secret/`, so leave out the first command there.
+
+```shell
+bao secrets enable -version=2 -path=secret kv
+bao secrets enable transit
+bao write -f transit/keys/openhab derived=true
+```
+
+The `derived=true` setting is required.
+OpenBao then derives a key for each Thing parameter, so a ciphertext that is copied to another parameter does not decrypt.
+
+Create the policy for openHAB.
+It permits the secrets under `secret/openhab/` and the use of one Transit key, but it does not permit openHAB to change keys or policies.
+
+```shell
+bao policy write openhab - <<'EOF'
+path "secret/data/openhab/*" {
+  capabilities = ["create", "read", "update", "patch", "delete"]
+}
+path "secret/metadata/openhab/*" {
+  capabilities = ["read", "list", "delete"]
+}
+path "transit/encrypt/openhab" {
+  capabilities = ["update"]
+}
+path "transit/decrypt/openhab" {
+  capabilities = ["update"]
+}
+EOF
+```
+
+Create the AppRole, and read its `role_id`:
+
+```shell
+bao auth enable approle
+bao write auth/approle/role/openhab token_policies=openhab token_ttl=1h token_max_ttl=4h secret_id_num_uses=0
+bao read -field=role_id auth/approle/role/openhab/role-id
+```
+
+openHAB logs in again when its token expires, so the `secret_id` must permit more than one login (`secret_id_num_uses=0`).
+
+## Enroll openHAB
+
+openHAB needs the `secret_id` of the AppRole once.
+How it gets the `secret_id` depends on the platform storage backend.
+
+### Backends That openHAB Can Write To (`pkcs11`)
+
+1. Create a `secret_id` in a response-wrapped token that is valid for 10 minutes:
+
+   ```shell
+   bao write -wrap-ttl=10m -f auth/approle/role/openhab/secret-id
+   ```
+
+1. In the settings of the add-on, enter the `role_id` and the `wrapping_token` from the output.
+
+openHAB unwraps the token, logs in once to check the `secret_id`, and seals the `secret_id` with the platform storage.
+It then removes the wrapping token from its settings.
+A wrapping token works only once, so nobody else can unwrap the `secret_id` after openHAB uses it.
+If somebody unwrapped the token first, openHAB logs an error, and you must revoke all `secret_id` values of the role and start again.
+
+### Read-Only Backends (`systemd-creds`)
+
+openHAB cannot write to `systemd-creds`, so root seals the `secret_id`:
+
+```shell
+sudo install -d -m 0755 /etc/credstore.openhab
+bao write -field=secret_id -f auth/approle/role/openhab/secret-id \
+  | sudo systemd-creds encrypt --with-key=tpm2 --name=org.openhab.secrets.openbao - /etc/credstore.openhab/org.openhab.secrets.openbao
+sudo systemctl edit openhab   # add: LoadCredentialEncrypted=org.openhab.secrets.openbao:/etc/credstore.openhab/org.openhab.secrets.openbao
+sudo systemctl restart openhab
+```
+
+Then enter only the `role_id` in the settings of the add-on.
+
+### Replace the `secret_id`
+
+Enroll again with a new `secret_id`.
+The new value replaces the old one in the platform storage.
+Then destroy the old `secret_id` in OpenBao.
+
+## Settings
+
+| Setting         | Default   | Description                                                                                            |
+| --------------- | --------- | ------------------------------------------------------------------------------------------------------ |
+| `url`           | --------- | The address of the server, for example `https://openbao.example.org:8200`.                             |
+| `caCertificate` | --------- | The PEM certificate of the CA that signed the server certificate. Empty: the Java trust store is used. |
+| `namespace`     | --------- | The OpenBao namespace of the engines and the AppRole. Empty: the root namespace.                       |
+| `roleId`        | --------- | The `role_id` of the AppRole.                                                                          |
+| `wrappingToken` | --------- | A single-use token that wraps a new `secret_id`. openHAB removes it after the enrollment.              |
+| `kvMount`       | `secret`  | The mount of the KV version 2 engine.                                                                  |
+| `kvPathPrefix`  | `openhab` | The path in the KV engine under which openHAB keeps its secrets.                                       |
+| `transitMount`  | `transit` | The mount of the Transit engine.                                                                       |
+| `transitKey`    | `openhab` | The name of the Transit key. The key must have `derived=true`.                                         |
+
+A change of a setting restarts the add-on.
+
+## Use Secrets in Things
+
+### `${SECRET:}` References
+
+A reference names a secret under the prefix:
+
+| Reference                                | Reads                                                   |
+| ---------------------------------------- | ------------------------------------------------------- |
+| `${SECRET:router}`                       | the field `value` of `secret/openhab/router`            |
+| `${SECRET:router#password}`              | the field `password` of `secret/openhab/router`         |
+| `${SECRET:openbao/router}`               | the same as `${SECRET:router}`, with the provider named |
+| `${SECRET:openbao/home/router#password}` | the field `password` of `secret/openhab/home/router`    |
+
+- A reference without `#` reads the field `value`.
+- Names have path segments of letters, digits, `.`, `_` and `-`, separated by `/`.
+- openHAB reads the text before the first `/` as the provider id. A name with a `/` therefore needs the provider id, for example `${SECRET:openbao/home/router}`. Without it, openHAB looks for a provider named `home`.
+- A name with other characters, such as a space, never resolves. openHAB reports it as a missing secret.
+- Write a secret with the OpenBao CLI, for example `bao kv put -mount=secret openhab/router value=…`, or with the web UI of OpenBao.
+
+### `${ENCRYPTED:}` Values
+
+An encrypted value is bound to one parameter of one Thing or channel.
+The context is the UID, a `/` and the parameter name, for example `hue:bridge:1/password`.
+
+To encrypt a value with the OpenBao CLI:
+
+```shell
+read -rs VALUE
+bao write -field=ciphertext transit/encrypt/openhab \
+  plaintext="$(printf %s "$VALUE" | base64)" \
+  context="$(printf %s 'hue:bridge:1/password' | base64)"
+```
+
+Put the result into the configuration as `${ENCRYPTED:openbao/vault:v1:…}`.
+
+A person or a CI job that only creates encrypted values needs only this policy:
+
+```hcl
+path "transit/encrypt/openhab" {
+  capabilities = ["update"]
+}
+```
+
+### Rotate the Transit Key
+
+```shell
+bao write -f transit/keys/openhab/rotate
+```
+
+Old ciphertext still decrypts after a rotation.
+To move a value to the new key version, rewrap it with its context.
+Rewrapping does not reveal the plaintext:
+
+```shell
+bao write -field=ciphertext transit/rewrap/openhab \
+  ciphertext='vault:v1:…' context="$(printf %s 'hue:bridge:1/password' | base64)"
+```
+
+Then replace the value in the configuration.
+
+## Manage Secrets in the OpenBao Web UI
+
+openHAB keeps its secrets under `secret/openhab/` with the default settings.
+openHAB shows no secret values.
+To see a value, sign in to the web UI of OpenBao as a person, with your own policy.
+
+## Limits
+
+- openHAB logs in only with an AppRole. TLS certificate authentication with a key in hardware needs a core API that does not exist yet.
+- The wrapping token is stored in plaintext in the settings until openHAB uses it, usually for a few seconds. It works only once and expires after its `wrap-ttl`.
+- openHAB reads a secret when a Thing is initialized. A changed secret reaches the Thing when the Thing is initialized again.
+- The add-on supports only the KV version 2 and Transit engines.

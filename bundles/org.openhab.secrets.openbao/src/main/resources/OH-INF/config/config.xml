@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config-description:config-descriptions
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:config-description="https://openhab.org/schemas/config-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/config-description/v1.0.0
+		https://openhab.org/schemas/config-description-1.0.0.xsd">
+
+	<config-description uri="secrets:openbao">
+		<parameter-group name="connection">
+			<label>Connection</label>
+		</parameter-group>
+		<parameter-group name="enrollment">
+			<label>Enrollment</label>
+		</parameter-group>
+		<parameter-group name="engines">
+			<label>Secrets Engines</label>
+		</parameter-group>
+
+		<parameter name="url" type="text" required="true" groupName="connection">
+			<label>Server Address</label>
+			<description>The address of the OpenBao server, for example https://openbao.example.org:8200. Use https. http is
+				accepted only for a server on the same host.</description>
+			<context>url</context>
+		</parameter>
+		<parameter name="caCertificate" type="text" groupName="connection">
+			<label>CA Certificate</label>
+			<description>The PEM certificate of the CA that signed the server certificate. Leave it empty if the Java trust
+				store
+				already trusts the server.</description>
+			<advanced>true</advanced>
+		</parameter>
+		<parameter name="namespace" type="text" groupName="connection">
+			<label>Namespace</label>
+			<description>The OpenBao namespace that holds the secrets engines and the AppRole. Leave it empty for the root
+				namespace.</description>
+			<advanced>true</advanced>
+		</parameter>
+
+		<parameter name="roleId" type="text" required="true" groupName="enrollment">
+			<label>Role ID</label>
+			<description>The role_id of the AppRole for openHAB.</description>
+		</parameter>
+		<parameter name="wrappingToken" type="text" groupName="enrollment">
+			<label>Wrapping Token</label>
+			<description>A single-use token that wraps a new secret_id of the AppRole. openHAB unwraps it, seals the
+				secret_id
+				with the platform secure storage, and then removes the token from this setting. Enter a new token to
+				replace the
+				secret_id.</description>
+			<context>password</context>
+		</parameter>
+
+		<parameter name="kvMount" type="text" groupName="engines">
+			<label>KV Mount</label>
+			<description>The path of the KV version 2 engine that holds ${SECRET:} values.</description>
+			<default>secret</default>
+			<advanced>true</advanced>
+		</parameter>
+		<parameter name="kvPathPrefix" type="text" groupName="engines">
+			<label>KV Path Prefix</label>
+			<description>The path in the KV engine under which openHAB keeps its secrets. ${SECRET:router} reads
+				secret/data/openhab/router with the defaults.</description>
+			<default>openhab</default>
+			<advanced>true</advanced>
+		</parameter>
+		<parameter name="transitMount" type="text" groupName="engines">
+			<label>Transit Mount</label>
+			<description>The path of the Transit engine that encrypts and decrypts ${ENCRYPTED:} values.</description>
+			<default>transit</default>
+			<advanced>true</advanced>
+		</parameter>
+		<parameter name="transitKey" type="text" groupName="engines">
+			<label>Transit Key</label>
+			<description>The name of the Transit key. The key must be created with derived=true.</description>
+			<default>openhab</default>
+			<advanced>true</advanced>
+		</parameter>
+	</config-description>
+
+</config-description:config-descriptions>
