@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<thing:thing-descriptions bindingId="secretstest"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:thing="https://openhab.org/schemas/thing-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/thing-description/v1.0.0 https://openhab.org/schemas/thing-description-1.0.0.xsd">
+
+	<thing-type id="check">
+		<label>Secret Check</label>
+		<description>Goes online when the resolved secret has the expected SHA-256 hash. Use test values only: the hash
+			and the
+			fingerprint channel let anyone with access to openHAB guess a short secret.</description>
+		<channels>
+			<channel id="fingerprint" typeId="fingerprint"/>
+			<channel id="channelCheck" typeId="channelCheck"/>
+			<channel id="save" typeId="save"/>
+		</channels>
+		<config-description>
+			<parameter name="secret" type="text" required="true">
+				<context>password</context>
+				<label>Secret</label>
+				<description>A value or a reference, for example ${SECRET:openbao/test/router#password}.</description>
+			</parameter>
+			<parameter name="expectedSha256" type="text">
+				<label>Expected SHA-256</label>
+				<description>The hex SHA-256 of the expected value, for example from "printf %s value | sha256sum". Text after the
+					hash is ignored. Without it, the
+					Thing is online whenever the secret resolves.</description>
+			</parameter>
+			<parameter name="lastSaved" type="text">
+				<label>Last Saved</label>
+				<description>Set by the save channel. The Thing writes its configuration back, so the stored secret can be checked.</description>
+				<advanced>true</advanced>
+			</parameter>
+		</config-description>
+	</thing-type>
+
+	<channel-type id="fingerprint">
+		<item-type>String</item-type>
+		<label>Fingerprint</label>
+		<description>The first 8 hex digits of the SHA-256 of the resolved secret.</description>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="channelCheck" advanced="true">
+		<item-type>String</item-type>
+		<label>Channel Configuration Check</label>
+		<description>The fingerprint of the secret in the channel configuration, and whether it matches. "unresolved" if a
+			reference does not resolve.</description>
+		<state readOnly="true"/>
+		<config-description>
+			<parameter name="secret" type="text">
+				<context>password</context>
+				<label>Secret</label>
+			</parameter>
+			<parameter name="expectedSha256" type="text">
+				<label>Expected SHA-256</label>
+			</parameter>
+		</config-description>
+	</channel-type>
+
+	<channel-type id="save" advanced="true">
+		<item-type>Switch</item-type>
+		<label>Save Configuration</label>
+		<description>ON writes the resolved configuration back with updateConfiguration(), and sets "Last Saved". The stored
+			secret must stay a reference.</description>
+	</channel-type>
+
+</thing:thing-descriptions>
