@@ -249,6 +249,11 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
         throw new SecretProviderException(((Unavailable) current).reason());
     }
 
+    // OpenBao answers an expired token and a token that somebody already unwrapped in the same way
+    static final String UNWRAP_ADVICE = "A wrapping token in a configuration file stays there after openHAB uses it, "
+            + "so remove it from the file. If openHAB did not use this token, somebody else may have unwrapped the "
+            + "secret_id: revoke all secret_id values of the role, and enroll again with a new wrapping token.";
+
     private State load(OpenBaoClient client, OpenBaoSettings checked, Clock clock) {
         Optional<byte[]> loaded;
         try {
@@ -274,8 +279,15 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     }
 
     private void enroll(OpenBaoClient client, OpenBaoSettings checked, Clock clock, String wrappingToken) {
+        String secretId;
         try {
-            String secretId = client.unwrapSecretId(wrappingToken);
+            secretId = client.unwrapSecretId(wrappingToken);
+        } catch (SecretProviderException e) {
+            fallBack("The enrollment with OpenBao failed: " + sentence(e.getMessage()) + " " + UNWRAP_ADVICE, client,
+                    checked, clock);
+            return;
+        }
+        try {
             // a secret_id that cannot log in must not replace one that can
             client.revokeSelf(client.login(checked.roleId(), secretId).value());
             if (!active) {
@@ -305,11 +317,23 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     private void fallBack(String reason, OpenBaoClient client, OpenBaoSettings checked, Clock clock) {
         State stored = load(client, checked, clock);
         if (stored instanceof Ready) {
-            logger.warn("{} openHAB uses the stored secret_id. Remove the wrapping token from the settings.", reason);
+            logger.warn("{}", fallBackWarning(reason));
             setState(stored);
         } else {
             setState(unavailable(reason));
         }
+    }
+
+    /**
+     * The warning when the enrollment failed and a stored secret_id still works.
+     */
+    static String fallBackWarning(String reason) {
+        return sentence(reason) + " openHAB uses the stored secret_id. Remove the wrapping token from the settings.";
+    }
+
+    private static String sentence(@Nullable String text) {
+        String stripped = text == null ? "" : text.strip();
+        return stripped.endsWith(".") ? stripped : stripped + ".";
     }
 
     private synchronized void setState(State newState) {

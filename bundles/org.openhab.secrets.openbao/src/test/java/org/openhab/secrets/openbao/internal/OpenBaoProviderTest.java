@@ -321,6 +321,27 @@ class OpenBaoProviderTest {
     }
 
     @Test
+    void usedWrappingTokenWithoutStoredSecretIdNamesTheRevocation() throws Exception {
+        Map<String, Object> properties = properties();
+        properties.put("wrappingToken", "wrap-already-used");
+
+        String reason = reason(provider(properties));
+
+        assertTrue(reason.contains("may be expired or already used"), reason);
+        assertTrue(reason.contains("revoke all secret_id values of the role"), reason);
+        verify(storage, never()).store(anyString(), any());
+    }
+
+    @Test
+    void fallBackWarningEndsTheReasonWithAPeriod() {
+        String warning = OpenBaoProvider
+                .fallBackWarning("Cannot unwrap the wrapping token (HTTP status 400: wrapping token is not valid)");
+
+        assertTrue(warning.contains("is not valid). openHAB uses the stored secret_id."), warning);
+        assertFalse(OpenBaoProvider.fallBackWarning("Failed.").contains(".."));
+    }
+
+    @Test
     void secretIdOfAnotherRoleIsNotStored() throws Exception {
         Map<String, Object> properties = properties();
         properties.put("wrappingToken", server.wrapForeign("foreign"));
