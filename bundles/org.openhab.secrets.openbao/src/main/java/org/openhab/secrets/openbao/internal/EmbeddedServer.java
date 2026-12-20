@@ -161,6 +161,8 @@ class EmbeddedServer {
                     key = current;
                 }
             }
+            // a key from other hardware must stop the start before the binary check downloads or writes anything
+            EmbeddedOpenBao.checkKey(environment.directory(), current);
             Path program = new BaoBinary(environment.directory().resolve("bin"), environment.downloader(),
                     environment.platform()).resolve(baoPath, environment.pathVariable(), current);
             int started;

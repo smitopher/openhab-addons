@@ -14,10 +14,13 @@ package org.openhab.secrets.openbao.internal;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.openhab.secrets.openbao.internal.EmbeddedKeyTest.MemoryStorage;
 
 /**
  * Tests the server configuration and the policy of embedded mode.
@@ -46,5 +49,19 @@ class EmbeddedOpenBaoTest {
         assertTrue(policy.contains("path \"transit/encrypt/openhab\""), policy);
         assertTrue(policy.contains("path \"transit/decrypt/openhab\""), policy);
         assertFalse(policy.contains("sys/"), policy);
+    }
+
+    @Test
+    void keyFromOtherHardwareIsRefusedBeforeAnythingElse(@TempDir Path directory) throws Exception {
+        EmbeddedKey key = EmbeddedKey.load(new MemoryStorage(true));
+        EmbeddedKey otherKey = EmbeddedKey.load(new MemoryStorage(true));
+        EmbeddedOpenBao.checkKey(directory, otherKey);
+
+        key.writeFile(directory.resolve(EmbeddedOpenBao.STATE_FILE), EmbeddedOpenBao.STATE_PURPOSE,
+                "{}".getBytes(StandardCharsets.UTF_8));
+        EmbeddedOpenBao.checkKey(directory, key);
+        EmbeddedException e = assertThrows(EmbeddedException.class,
+                () -> EmbeddedOpenBao.checkKey(directory, otherKey));
+        assertTrue(String.valueOf(e.getMessage()).contains("cleared TPM"), e.getMessage());
     }
 }

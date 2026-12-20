@@ -124,20 +124,10 @@ class EmbeddedOpenBao {
         if (status == 501) {
             state = initialize(key, stateFile);
         } else {
-            byte[] bytes;
-            try {
-                bytes = key.readFile(stateFile, STATE_PURPOSE)
-                        .orElseThrow(() -> new EmbeddedException(
-                                "OpenBao in " + directory + " is initialized, but openHAB has no key for it. Restore "
-                                        + STATE_FILE + " from the backup that holds this data, or delete the folder "
-                                        + directory + " to start with an empty OpenBao."));
-            } catch (WrongKeyException e) {
-                throw new EmbeddedException("The key of embedded mode cannot open " + STATE_FILE
-                        + ". This happens after a restore on other hardware or a cleared TPM. A restore with the "
-                        + "recovery key is not available yet: delete the folder " + directory
-                        + " to start with an empty OpenBao, and enter the secrets again.", e);
-            }
-            state = parse(bytes);
+            state = parse(readState(directory, key).orElseThrow(() -> new EmbeddedException(
+                    "OpenBao in " + directory + " is initialized, but openHAB has no key for it. Restore " + STATE_FILE
+                            + " from the backup that holds this data, or delete the folder " + directory
+                            + " to start with an empty OpenBao.")));
         }
         String unsealKey = required(state.unsealKey, "unseal key");
         if (status != 200 && status != 429) {
@@ -394,6 +384,28 @@ class EmbeddedOpenBao {
     /**
      * Throws if the platform secure storage cannot give the key. Wraps {@link PlatformKeyException}.
      */
+    /**
+     * Checks that the key opens the state of an earlier start, before the add-on downloads or writes anything.
+     *
+     * @param directory the folder of the embedded server
+     * @param key the key of embedded mode
+     * @throws EmbeddedException if the key belongs to other hardware
+     */
+    static void checkKey(Path directory, EmbeddedKey key) throws EmbeddedException, IOException {
+        readState(directory, key);
+    }
+
+    private static Optional<byte[]> readState(Path directory, EmbeddedKey key) throws EmbeddedException, IOException {
+        try {
+            return key.readFile(directory.resolve(STATE_FILE), STATE_PURPOSE);
+        } catch (WrongKeyException e) {
+            throw new EmbeddedException("The key of embedded mode cannot open " + STATE_FILE
+                    + ". This happens after a restore on other hardware or a cleared TPM. A restore with the "
+                    + "recovery key is not available yet: delete the folder " + directory
+                    + " to start with an empty OpenBao, and enter the secrets again.", e);
+        }
+    }
+
     static EmbeddedKey loadKey(PlatformSecureStorage storage) throws EmbeddedException {
         try {
             return EmbeddedKey.load(storage);
