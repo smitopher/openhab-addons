@@ -30,6 +30,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.openhab.core.io.console.extensions.ConsoleCommandExtension;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.secrets.EncryptionProvider;
 import org.openhab.core.secrets.PlatformSecureStorage;
@@ -53,12 +54,15 @@ class OpenBaoComponentTest {
     private @Mock @NonNullByDefault({}) HttpClientFactory httpClientFactory;
     private @Mock @NonNullByDefault({}) ConfigurationAdmin configurationAdmin;
     private @Mock @NonNullByDefault({}) ServiceRegistration<Object> registration;
+    private @Mock @NonNullByDefault({}) ServiceRegistration<Object> consoleRegistration;
 
     @Test
     @SuppressWarnings("unchecked")
     void providerIsRegisteredWithoutTheSettings() {
         when(httpClientFactory.createHttpClient(anyString(), any())).thenAnswer(invocation -> new HttpClient());
         doReturn(registration).when(bundleContext).registerService(any(String[].class), any(), any());
+        doReturn(consoleRegistration).when(bundleContext).registerService(eq(ConsoleCommandExtension.class.getName()),
+                any(OpenBaoConsoleCommand.class), any());
 
         OpenBaoComponent component = new OpenBaoComponent(bundleContext, storage, httpClientFactory, configurationAdmin,
                 Map.of("url", "http://127.0.0.1:1", "roleId", "role", "wrappingToken", "s.wrapping-token"));
@@ -75,6 +79,7 @@ class OpenBaoComponentTest {
 
         component.deactivate();
         verify(registration).unregister();
+        verify(consoleRegistration).unregister();
         assertThrows(Exception.class, () -> ((SecretProvider) service.getValue()).get("router"));
     }
 }

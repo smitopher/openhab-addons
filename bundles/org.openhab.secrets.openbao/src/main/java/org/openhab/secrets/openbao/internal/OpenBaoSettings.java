@@ -57,13 +57,43 @@ record OpenBaoSettings(URI serverUri, @Nullable String caCertificate, @Nullable 
         if (!namespace.isEmpty() && !SecretName.isValidPath(namespace)) {
             throw new IllegalArgumentException("The setting 'namespace' is not a valid path.");
         }
+        return new OpenBaoSettings(serverUri, caCertificate.isEmpty() ? null : caCertificate,
+                namespace.isEmpty() ? null : namespace, roleId, mount(config.kvMount, "kvMount"), kvPathPrefix(config),
+                mount(config.transitMount, "transitMount"), segment(config.transitKey, "transitKey"));
+    }
+
+    /**
+     * Checks a configuration of embedded mode. The address is the loopback address with the configured port, and the
+     * role ID is empty, because embedded mode creates the AppRole itself.
+     *
+     * @param config the configuration
+     * @return the settings
+     * @throws IllegalArgumentException if a setting is not valid. The message names the setting.
+     */
+    static OpenBaoSettings embedded(OpenBaoConfiguration config) {
+        // the cluster port is the next one
+        if (config.port < 1024 || config.port > 65534) {
+            throw new IllegalArgumentException("The setting 'port' must be between 1024 and 65534.");
+        }
+        return new OpenBaoSettings(URI.create("http://127.0.0.1:" + config.port), null, null, "",
+                mount(config.kvMount, "kvMount"), kvPathPrefix(config), mount(config.transitMount, "transitMount"),
+                segment(config.transitKey, "transitKey"));
+    }
+
+    /**
+     * @return a copy with another role ID
+     */
+    OpenBaoSettings withRoleId(String newRoleId) {
+        return new OpenBaoSettings(serverUri, caCertificate, namespace, newRoleId, kvMount, kvPathPrefix, transitMount,
+                transitKey);
+    }
+
+    private static String kvPathPrefix(OpenBaoConfiguration config) {
         String kvPathPrefix = trimSlashes(config.kvPathPrefix);
         if (!kvPathPrefix.isEmpty() && !SecretName.isValidPath(kvPathPrefix)) {
             throw new IllegalArgumentException("The setting 'kvPathPrefix' is not a valid path.");
         }
-        return new OpenBaoSettings(serverUri, caCertificate.isEmpty() ? null : caCertificate,
-                namespace.isEmpty() ? null : namespace, roleId, mount(config.kvMount, "kvMount"), kvPathPrefix,
-                mount(config.transitMount, "transitMount"), segment(config.transitKey, "transitKey"));
+        return kvPathPrefix;
     }
 
     /**

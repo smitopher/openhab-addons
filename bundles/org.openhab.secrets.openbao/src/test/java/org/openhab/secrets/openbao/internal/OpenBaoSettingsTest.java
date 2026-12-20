@@ -102,4 +102,25 @@ class OpenBaoSettingsTest {
         namespace.namespace = "team a";
         assertThrows(IllegalArgumentException.class, () -> OpenBaoSettings.of(namespace));
     }
+
+    @Test
+    void embeddedModeUsesTheLoopbackAddress() {
+        OpenBaoConfiguration config = new OpenBaoConfiguration();
+        config.port = 8300;
+        OpenBaoSettings settings = OpenBaoSettings.embedded(config);
+        assertEquals(URI.create("http://127.0.0.1:8300"), settings.serverUri());
+        assertTrue(settings.isLoopback());
+        assertEquals("openhab/router", settings.kvPath("router"));
+        assertEquals("role", settings.withRoleId("role").roleId());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 0, 80, 1023, 65535 })
+    void embeddedPortOutsideTheRangeIsRefused(int port) {
+        OpenBaoConfiguration config = new OpenBaoConfiguration();
+        config.port = port;
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> OpenBaoSettings.embedded(config));
+        assertTrue(String.valueOf(e.getMessage()).contains("'port'"), String.valueOf(e.getMessage()));
+    }
 }

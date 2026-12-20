@@ -15,6 +15,7 @@ package org.openhab.secrets.openbao.internal;
 import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.openhab.core.io.console.extensions.ConsoleCommandExtension;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.secrets.EncryptionProvider;
 import org.openhab.core.secrets.PlatformSecureStorage;
@@ -49,6 +50,7 @@ public class OpenBaoComponent {
 
     private final OpenBaoProvider provider;
     private final ServiceRegistration<?> registration;
+    private final ServiceRegistration<?> console;
 
     @Activate
     public OpenBaoComponent(BundleContext bundleContext, @Reference PlatformSecureStorage storage,
@@ -59,21 +61,33 @@ public class OpenBaoComponent {
 
     OpenBaoComponent(BundleContext bundleContext, OpenBaoProvider provider) {
         this.provider = provider;
+        ServiceRegistration<?> registered = null;
         try {
-            registration = bundleContext.registerService(SERVICES, provider, null);
+            registered = bundleContext.registerService(SERVICES, provider, null);
+            console = bundleContext.registerService(ConsoleCommandExtension.class.getName(),
+                    new OpenBaoConsoleCommand(provider), null);
         } catch (RuntimeException e) {
+            if (registered != null) {
+                unregister(registered);
+            }
             provider.deactivate();
             throw e;
         }
+        registration = registered;
     }
 
     @Deactivate
     public void deactivate() {
+        unregister(console);
+        unregister(registration);
+        provider.deactivate();
+    }
+
+    private static void unregister(ServiceRegistration<?> registration) {
         try {
             registration.unregister();
         } catch (IllegalStateException e) {
             // already unregistered, because the bundle is stopping
         }
-        provider.deactivate();
     }
 }

@@ -219,6 +219,31 @@ class OpenBaoProviderTest {
     }
 
     @Test
+    void unknownModeMakesTheProviderUnavailable() {
+        Map<String, Object> properties = properties();
+        properties.put("mode", "cloud");
+        assertTrue(reason(provider(properties)).contains("'mode'"));
+        assertTrue(httpClients.isEmpty());
+    }
+
+    @Test
+    void explicitExternalModeIsTheDefault() throws Exception {
+        storeSecretId(FakeOpenBao.SECRET_ID);
+        Map<String, Object> properties = properties();
+        properties.put("mode", "external");
+        OpenBaoProvider provider = provider(properties);
+        assertEquals("s3cret", new String(provider.get("router").orElseThrow()));
+        assertThrows(EmbeddedException.class, provider::takeRecoveryKey);
+    }
+
+    @Test
+    void embeddedModeWithoutItsEnvironmentIsUnavailable() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("mode", "embedded");
+        assertTrue(reason(provider(properties)).contains("Embedded mode is not available"));
+    }
+
+    @Test
     void invalidCaCertificateMakesTheProviderUnavailable() {
         Map<String, Object> properties = properties();
         properties.put("caCertificate", "-----BEGIN CERTIFICATE-----\nnot base64\n-----END CERTIFICATE-----");

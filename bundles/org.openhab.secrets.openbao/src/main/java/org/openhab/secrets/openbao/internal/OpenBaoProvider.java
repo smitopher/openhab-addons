@@ -14,8 +14,12 @@ package org.openhab.secrets.openbao.internal;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
@@ -30,17 +34,23 @@ import java.util.Collections;
 import java.util.Dictionary;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.client.HttpClient;
+import org.eclipse.jetty.client.InputStreamResponseListener;
 import org.eclipse.jetty.client.ProxyConfiguration;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
+import org.openhab.core.OpenHAB;
 import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.io.net.http.HttpClientFactory;
@@ -73,6 +83,8 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     static final String CONFIG_WRAPPING_TOKEN = "wrappingToken";
 
     private static final String HTTP_CLIENT_NAME = "openbao";
+    private static final String THREAD_POOL_NAME = "openbao";
+    private static final long DOWNLOAD_TIMEOUT_SECONDS = 60;
     private static final Pattern PEM_CERTIFICATE = Pattern
             .compile("-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\\s]*)-----END CERTIFICATE-----");
 
@@ -82,6 +94,7 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     private final ConfigurationAdmin configurationAdmin;
     private final @Nullable HttpClient httpClient;
     private final @Nullable OpenBaoSettings settings;
+    private final @Nullable EmbeddedServer embedded;
 
     private volatile @Nullable Future<?> enrollment;
 
@@ -104,7 +117,13 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
                     HttpClient client = httpClientFactory.createHttpClient(HTTP_CLIENT_NAME, sslContextFactory);
                     client.start();
                     return client;
-                });
+                },
+                new EmbeddedServer.Environment(Path.of(OpenHAB.getUserDataFolder(), "openbao"),
+                        ThreadPoolManager.getScheduledPool(THREAD_POOL_NAME),
+                        downloader(httpClientFactory.getCommonHttpClient()),
+                        BaoBinary.platform(Objects.requireNonNullElse(System.getProperty("os.name"), ""),
+                                Objects.requireNonNullElse(System.getProperty("os.arch"), "")),
+                        System.getenv("PATH")));
     }
 
     /**
@@ -117,6 +136,15 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
 
     OpenBaoProvider(PlatformSecureStorage storage, ConfigurationAdmin configurationAdmin, ExecutorService executor,
             Clock clock, Map<String, Object> properties, HttpClientSupplier httpClients) {
+        this(storage, configurationAdmin, executor, clock, properties, httpClients, null);
+    }
+
+    /**
+     * @param environment what embedded mode needs, or <code>null</code> if embedded mode is not available
+     */
+    OpenBaoProvider(PlatformSecureStorage storage, ConfigurationAdmin configurationAdmin, ExecutorService executor,
+            Clock clock, Map<String, Object> properties, HttpClientSupplier httpClients,
+            EmbeddedServer.@Nullable Environment environment) {
         this.storage = storage;
         this.configurationAdmin = configurationAdmin;
 
@@ -124,9 +152,19 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
         OpenBaoSettings checked = null;
         HttpClient started = null;
         Runnable enrollTask = null;
+        EmbeddedServer server = null;
         State initial;
         try {
-            checked = OpenBaoSettings.of(config);
+            if (OpenBaoConfiguration.MODE_EMBEDDED.equals(config.mode.trim())) {
+                if (environment == null) {
+                    throw new IllegalArgumentException("Embedded mode is not available here.");
+                }
+                checked = OpenBaoSettings.embedded(config);
+            } else if (OpenBaoConfiguration.MODE_EXTERNAL.equals(config.mode.trim())) {
+                checked = OpenBaoSettings.of(config);
+            } else {
+                throw new IllegalArgumentException("The setting 'mode' must be 'external' or 'embedded'.");
+            }
             started = httpClients.create(sslContextFactory(checked.caCertificate()));
             if (checked.isLoopback()) {
                 // a proxy from the system properties would receive the token and the secrets of a plain http server
@@ -135,7 +173,21 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
             }
             OpenBaoClient client = new OpenBaoClient(started, checked.serverUri(), checked.namespace());
             String wrappingToken = config.wrappingToken.trim();
-            if (!wrappingToken.isEmpty()) {
+            if (environment != null && OpenBaoConfiguration.MODE_EMBEDDED.equals(config.mode.trim())) {
+                initial = new Unavailable("The embedded OpenBao server is starting");
+                server = new EmbeddedServer(environment, storage, checked, config.baoPath, started, clock,
+                        new EmbeddedServer.Listener() {
+                            @Override
+                            public void ready(OpenBaoStore store) {
+                                setState(new Ready(store));
+                            }
+
+                            @Override
+                            public void unavailable(String reason) {
+                                setState(OpenBaoProvider.this.unavailable(reason));
+                            }
+                        });
+            } else if (!wrappingToken.isEmpty()) {
                 if (storage.isWritable()) {
                     initial = new Unavailable("openHAB is enrolling with OpenBao");
                     OpenBaoSettings enrolled = checked;
@@ -159,9 +211,13 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
         this.settings = checked;
         this.httpClient = started;
         this.state = initial;
+        this.embedded = server;
         if (enrollTask != null) {
             // submitted last, so that the task cannot see a state that the constructor still replaces
             enrollment = executor.submit(enrollTask);
+        }
+        if (server != null) {
+            server.start();
         }
     }
 
@@ -172,6 +228,11 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
         synchronized (this) {
             active = false;
             state = new Unavailable("The OpenBao add-on is stopped");
+        }
+        EmbeddedServer server = embedded;
+        if (server != null) {
+            // outside the lock: the server calls back into setState
+            server.stop();
         }
         Future<?> running = enrollment;
         if (running != null) {
@@ -228,7 +289,22 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     @Override
     public Optional<URI> getManagementUrl() {
         OpenBaoSettings current = settings;
-        return current == null ? Optional.empty() : Optional.of(current.managementUri());
+        // the embedded server has no web UI
+        return current == null || embedded != null ? Optional.empty() : Optional.of(current.managementUri());
+    }
+
+    /**
+     * Returns the recovery key of the embedded server once, and deletes it.
+     *
+     * @return the recovery key, or an empty {@link Optional} if it was already shown
+     * @throws EmbeddedException if the add-on does not run in embedded mode, or the server is not running
+     */
+    Optional<String> takeRecoveryKey() throws EmbeddedException, IOException {
+        EmbeddedServer server = embedded;
+        if (server == null) {
+            throw new EmbeddedException("The OpenBao add-on does not run in embedded mode.");
+        }
+        return server.takeRecoveryKey();
     }
 
     @Override
@@ -360,6 +436,32 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
             logger.warn("{}", reason);
         }
         return new Unavailable(reason);
+    }
+
+    /**
+     * Downloads with the shared HTTP client of openHAB, which follows redirects and uses the configured proxy.
+     */
+    static BaoBinary.Downloader downloader(HttpClient client) {
+        return (uri, target) -> {
+            InputStreamResponseListener listener = new InputStreamResponseListener();
+            client.newRequest(uri).followRedirects(true).idleTimeout(DOWNLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .send(listener);
+            org.eclipse.jetty.client.Response response;
+            try {
+                response = listener.get(DOWNLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("The download of " + uri + " was interrupted", e);
+            } catch (TimeoutException | ExecutionException e) {
+                throw new IOException("Cannot download " + uri + ": " + e.getMessage(), e);
+            }
+            try (InputStream in = listener.getInputStream()) {
+                if (response.getStatus() != 200) {
+                    throw new IOException("Cannot download " + uri + " (HTTP status " + response.getStatus() + ")");
+                }
+                Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        };
     }
 
     private static SslContextFactory.@Nullable Client sslContextFactory(@Nullable String caCertificate)

@@ -9,6 +9,9 @@
 		<parameter-group name="connection">
 			<label>Connection</label>
 		</parameter-group>
+		<parameter-group name="embedded">
+			<label>Embedded Server</label>
+		</parameter-group>
 		<parameter-group name="enrollment">
 			<label>Enrollment</label>
 		</parameter-group>
@@ -16,10 +19,22 @@
 			<label>Secrets Engines</label>
 		</parameter-group>
 
-		<parameter name="url" type="text" required="true" groupName="connection">
+		<parameter name="mode" type="text" required="true" groupName="connection">
+			<label>Mode</label>
+			<description>External: openHAB connects to an OpenBao server that you run. Embedded: openHAB runs its own OpenBao
+				server on this host, and sets it up by itself.</description>
+			<default>external</default>
+			<options>
+				<option value="external">External</option>
+				<option value="embedded">Embedded</option>
+			</options>
+			<limitToOptions>true</limitToOptions>
+		</parameter>
+		<parameter name="url" type="text" groupName="connection">
 			<label>Server Address</label>
-			<description>The address of the OpenBao server, for example https://openbao.example.org:8200. Use https. http is
-				accepted only for a server on the same host.</description>
+			<description>The address of the OpenBao server in external mode, for example https://openbao.example.org:8200.
+				Use
+				https. http is accepted only for a server on the same host.</description>
 			<context>url</context>
 		</parameter>
 		<parameter name="caCertificate" type="text" groupName="connection">
@@ -36,9 +51,9 @@
 			<advanced>true</advanced>
 		</parameter>
 
-		<parameter name="roleId" type="text" required="true" groupName="enrollment">
+		<parameter name="roleId" type="text" groupName="enrollment">
 			<label>Role ID</label>
-			<description>The role_id of the AppRole for openHAB.</description>
+			<description>The role_id of the AppRole for openHAB, in external mode.</description>
 		</parameter>
 		<parameter name="wrappingToken" type="text" groupName="enrollment">
 			<label>Wrapping Token</label>
@@ -48,6 +63,20 @@
 				replace the
 				secret_id.</description>
 			<context>password</context>
+		</parameter>
+
+		<parameter name="baoPath" type="text" groupName="embedded">
+			<label>OpenBao Program</label>
+			<description>The path of the bao program for embedded mode. Leave it empty to use bao from the PATH, or else a
+				pinned
+				OpenBao release that openHAB downloads and checks.</description>
+			<advanced>true</advanced>
+		</parameter>
+		<parameter name="port" type="integer" min="1024" max="65534" groupName="embedded">
+			<label>Port</label>
+			<description>The port of the embedded server on 127.0.0.1. The server also uses the next port.</description>
+			<default>8210</default>
+			<advanced>true</advanced>
 		</parameter>
 
 		<parameter name="kvMount" type="text" groupName="engines">

@@ -1,0 +1,50 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.secrets.openbao.internal;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.nio.file.Path;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Tests the server configuration and the policy of embedded mode.
+ *
+ * @author Christopher Smith - Initial contribution
+ */
+@NonNullByDefault
+class EmbeddedOpenBaoTest {
+
+    @Test
+    void serverListensOnlyOnTheLoopbackAddressWithoutWebUi() {
+        String config = BaoProcess.configuration(Path.of("/var/lib/openhab/openbao"), 8210);
+        assertTrue(config.contains("address     = \"127.0.0.1:8210\""), config);
+        assertTrue(config.contains("cluster_addr  = \"http://127.0.0.1:8211\""), config);
+        assertTrue(config.contains("ui            = false"), config);
+        assertTrue(config.contains("path    = \"/var/lib/openhab/openbao/data\""), config);
+        assertFalse(config.contains("0.0.0.0"), config);
+    }
+
+    @Test
+    void policyAllowsOnlyThePrefixAndTheTransitKey() {
+        OpenBaoConfiguration config = new OpenBaoConfiguration();
+        String policy = EmbeddedOpenBao.policy(OpenBaoSettings.embedded(config));
+        assertTrue(policy.contains("path \"secret/data/openhab/*\""), policy);
+        assertTrue(policy.contains("path \"secret/metadata/openhab/*\""), policy);
+        assertTrue(policy.contains("path \"transit/encrypt/openhab\""), policy);
+        assertTrue(policy.contains("path \"transit/decrypt/openhab\""), policy);
+        assertFalse(policy.contains("sys/"), policy);
+    }
+}

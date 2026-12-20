@@ -5,8 +5,12 @@ This add-on keeps the secrets of openHAB in [OpenBao](https://openbao.org), so t
 - `${SECRET:…}` reads a value from the KV version 2 engine of OpenBao.
 - `${ENCRYPTED:openbao/…}` holds a value that the Transit engine of OpenBao encrypted. The key never leaves OpenBao.
 
-openHAB connects to an OpenBao server that you run.
-The add-on uses only the API that OpenBao shares with HashiCorp Vault, so Vault may also work, but it is not tested.
+The add-on has two modes:
+
+- **External** (the default): openHAB connects to an OpenBao server that you run.
+  The add-on uses only the API that OpenBao shares with HashiCorp Vault, so Vault may also work, but it is not tested.
+- **Embedded**: openHAB runs its own OpenBao server on this host and sets it up by itself.
+  See [Embedded Mode](#embedded-mode).
 
 ## Requirements
 
@@ -14,8 +18,74 @@ The add-on uses only the API that OpenBao shares with HashiCorp Vault, so Vault 
   openHAB logs in to OpenBao with an AppRole, and hardware must protect its `secret_id`.
   Set a backend in Settings → System Services → Secrets Platform Storage, for example a TPM with `systemd-creds` or a YubiKey with `pkcs11`.
   Without a backend, the add-on does not start.
-- **An OpenBao server with TLS.**
+- **An OpenBao server with TLS** in external mode.
   openHAB accepts `http` only for a server on the same host.
+
+## Embedded Mode
+
+Set `mode` to `embedded`.
+The add-on then does everything that [Configure OpenBao](#configure-openbao) and [Enroll openHAB](#enroll-openhab) describe for external mode:
+
+1. It uses the `bao` program from the setting `baoPath`, or else `bao` from the `PATH`.
+   Without either, it downloads OpenBao 2.7.4 from GitHub and refuses the download if its SHA-256 hash differs from the hash in the add-on.
+1. It runs `bao server` on `127.0.0.1`, on the port from the setting `port` and the next one.
+   The server keeps its data in `userdata/openbao`, encrypted by OpenBao, and has no web UI.
+1. On the first start, it initializes OpenBao, creates the KV and Transit engines, the Transit key, a policy and an AppRole for openHAB, and then revokes the root token.
+1. On every start, it unseals OpenBao without a person.
+
+openHAB keeps the unseal key and the AppRole credentials in `userdata/openbao/state.sealed`.
+A key in the platform secure storage encrypts that file, so the file is useless on other hardware, in a backup too.
+With a writable backend (`pkcs11`, `cng` or `secure-enclave`), the add-on creates that key on the first start.
+With `systemd-creds`, which is read-only, root seals the key once before the first start:
+
+```shell
+sudo mkdir -p /etc/credstore.openhab
+head -c 32 /dev/urandom | sudo systemd-creds encrypt --with-key=tpm2 \
+    --name=org.openhab.secrets.openbao.embedded - /etc/credstore.openhab/org.openhab.secrets.openbao.embedded
+sudo systemctl edit openhab
+```
+
+In the editor, add the credential to the service, and then restart openHAB:
+
+```ini
+[Service]
+LoadCredentialEncrypted=org.openhab.secrets.openbao.embedded:/etc/credstore.openhab/org.openhab.secrets.openbao.embedded
+```
+
+### The Recovery Key
+
+On the first start, openHAB keeps a copy of the unseal key as the recovery key.
+Show it once in the [console](https://www.openhab.org/docs/administration/console.html), and keep it offline, for example on paper:
+
+```shell
+openhab:openbao recovery
+```
+
+The command deletes openHAB's copy, so it shows the key only once.
+Until you run it, openHAB logs a warning at every start.
+The recovery key opens the OpenBao data when the hardware that seals the key of embedded mode is lost.
+A restore on other hardware with the recovery key is not available yet.
+
+### Manage Secrets in the Console
+
+In embedded mode, no person has a token for OpenBao.
+Until the Main UI has a page for secrets, manage them with these commands in the [console](https://www.openhab.org/docs/administration/console.html).
+The commands also work in external mode.
+
+| Command                                     | Result                                                                  |
+|---------------------------------------------|-------------------------------------------------------------------------|
+| `openhab:openbao put <name>`                | Stores a value, which you can then use as `${SECRET:openbao/<name>}`.   |
+| `openhab:openbao remove <name>`             | Deletes a secret.                                                       |
+| `openhab:openbao list`                      | Shows the names of the secrets, but not their values.                   |
+| `openhab:openbao encrypt <UID> <parameter>` | Shows an `${ENCRYPTED:}` value for one parameter of a Thing or channel. |
+
+The `put` and `encrypt` commands ask for the value two times, and they do not show what you type.
+So the value is not on the command line, in the console history or in a log.
+
+### Start Over
+
+To start with an empty OpenBao server, stop openHAB, delete the folder `userdata/openbao`, and start openHAB.
+All secrets in the embedded server are then lost.
 
 ## Configure OpenBao
 
@@ -106,18 +176,22 @@ Then destroy the old `secret_id` in OpenBao.
 
 ## Settings
 
-| Setting         | Default   | Description                                                                                            |
-| --------------- | --------- | ------------------------------------------------------------------------------------------------------ |
-| `url`           | --------- | The address of the server, for example `https://openbao.example.org:8200`.                             |
-| `caCertificate` | --------- | The PEM certificate of the CA that signed the server certificate. Empty: the Java trust store is used. |
-| `namespace`     | --------- | The OpenBao namespace of the engines and the AppRole. Empty: the root namespace.                       |
-| `roleId`        | --------- | The `role_id` of the AppRole.                                                                          |
-| `wrappingToken` | --------- | A single-use token that wraps a new `secret_id`. openHAB removes it after the enrollment.              |
-| `kvMount`       | `secret`  | The mount of the KV version 2 engine.                                                                  |
-| `kvPathPrefix`  | `openhab` | The path in the KV engine under which openHAB keeps its secrets.                                       |
-| `transitMount`  | `transit` | The mount of the Transit engine.                                                                       |
-| `transitKey`    | `openhab` | The name of the Transit key. The key must have `derived=true`.                                         |
+| Setting         | Default    | Description                                                                                            |
+| --------------- | ---------- | ------------------------------------------------------------------------------------------------------ |
+| `mode`          | `external` | `external` connects to your server, `embedded` runs a server in openHAB.                               |
+| `url`           | ---------- | The address of the server, for example `https://openbao.example.org:8200`.                             |
+| `caCertificate` | ---------- | The PEM certificate of the CA that signed the server certificate. Empty: the Java trust store is used. |
+| `namespace`     | ---------- | The OpenBao namespace of the engines and the AppRole. Empty: the root namespace.                       |
+| `roleId`        | ---------- | The `role_id` of the AppRole.                                                                          |
+| `wrappingToken` | ---------- | A single-use token that wraps a new `secret_id`. openHAB removes it after the enrollment.              |
+| `kvMount`       | `secret`   | The mount of the KV version 2 engine.                                                                  |
+| `kvPathPrefix`  | `openhab`  | The path in the KV engine under which openHAB keeps its secrets.                                       |
+| `transitMount`  | `transit`  | The mount of the Transit engine.                                                                       |
+| `transitKey`    | `openhab`  | The name of the Transit key. The key must have `derived=true`.                                         |
+| `baoPath`       | ---------- | Embedded mode: the path of the `bao` program. Empty: `bao` from the `PATH`, or a pinned download.      |
+| `port`          | `8210`     | Embedded mode: the port of the server on `127.0.0.1`. The server also uses the next port.              |
 
+In embedded mode, the add-on ignores `url`, `caCertificate`, `namespace`, `roleId` and `wrappingToken`.
 A change of a setting restarts the add-on.
 
 ## Use Secrets in Things
@@ -182,6 +256,8 @@ Then replace the value in the configuration.
 
 ## Manage Secrets in the OpenBao Web UI
 
+This applies to external mode. The embedded server has no web UI.
+
 openHAB keeps its secrets under `secret/openhab/` with the default settings.
 openHAB shows no secret values.
 To see a value, sign in to the web UI of OpenBao as a person, with your own policy.
@@ -192,3 +268,5 @@ To see a value, sign in to the web UI of OpenBao as a person, with your own poli
 - The wrapping token is stored in plaintext in the settings until openHAB uses it, usually for a few seconds. It works only once and expires after its `wrap-ttl`.
 - openHAB reads a secret when a Thing is initialized. A changed secret reaches the Thing when the Thing is initialized again.
 - The add-on supports only the KV version 2 and Transit engines.
+- Embedded mode cannot yet restore its data on other hardware with the recovery key.
+- Embedded mode runs one OpenBao server for openHAB. It has no web UI, and no person can sign in to it.

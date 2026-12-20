@@ -1,0 +1,198 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.secrets.openbao.internal;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Runs <code>bao server</code> for embedded mode. The server listens only on the loopback address and keeps its Raft
+ * storage in the data folder, encrypted by OpenBao. The web UI is off.
+ *
+ * @author Christopher Smith - Initial contribution
+ */
+@NonNullByDefault
+class BaoProcess {
+
+    private static final Duration STOP_WAIT = Duration.ofSeconds(10);
+    private static final String PID_FILE = "bao.pid";
+
+    private final Logger logger = LoggerFactory.getLogger(BaoProcess.class);
+
+    private final Path directory;
+    private final int port;
+    private @Nullable Process process;
+
+    /**
+     * @param directory the data folder, for example <code>userdata/openbao</code>
+     * @param port the API port on 127.0.0.1. The cluster port is the next one.
+     */
+    BaoProcess(Path directory, int port) {
+        this.directory = directory;
+        this.port = port;
+    }
+
+    /**
+     * Starts the server. A server that an earlier openHAB process left running is stopped first.
+     *
+     * @param program the <code>bao</code> program
+     * @param onExit called when the server stops, with its exit code
+     */
+    synchronized void start(Path program, Consumer<Integer> onExit) throws IOException {
+        Files.createDirectories(directory.resolve("data"));
+        restrictFolder(directory);
+        stopLeftOver();
+        Path config = directory.resolve("config.hcl");
+        Files.writeString(config, configuration(directory, port), StandardCharsets.UTF_8);
+
+        ProcessBuilder builder = new ProcessBuilder(program.toString(), "server", "-config=" + config);
+        builder.directory(directory.toFile());
+        builder.redirectErrorStream(true);
+        // the server needs no environment of openHAB, and BAO_ variables could change its settings
+        builder.environment().keySet().removeIf(name -> name.startsWith("BAO_") || name.startsWith("VAULT_"));
+        Process started = builder.start();
+        process = started;
+        Files.writeString(directory.resolve(PID_FILE), Long.toString(started.pid()), StandardCharsets.US_ASCII);
+        // a blocking read for the lifetime of the server, which would hold a thread of a shared pool
+        Thread output = new Thread(() -> logOutput(started), "OH-openbao-output");
+        output.setDaemon(true);
+        output.start();
+        started.onExit().thenAccept(exited -> onExit.accept(exited.exitValue()));
+        logger.debug("Started OpenBao with PID {} on 127.0.0.1:{}", started.pid(), port);
+    }
+
+    /**
+     * Stops the server and waits for it.
+     */
+    void stop() {
+        Process running;
+        synchronized (this) {
+            running = process;
+            process = null;
+        }
+        if (running != null) {
+            stop(running.toHandle());
+        }
+        try {
+            Files.deleteIfExists(directory.resolve(PID_FILE));
+        } catch (IOException e) {
+            logger.debug("Cannot delete the PID file of OpenBao: {}", e.getMessage());
+        }
+    }
+
+    synchronized boolean isRunning() {
+        Process running = process;
+        return running != null && running.isAlive();
+    }
+
+    static String configuration(Path directory, int port) {
+        return """
+                storage "raft" {
+                  path    = "%s"
+                  node_id = "openhab"
+                }
+
+                listener "tcp" {
+                  address     = "127.0.0.1:%d"
+                  tls_disable = true
+                }
+
+                api_addr      = "http://127.0.0.1:%d"
+                cluster_addr  = "http://127.0.0.1:%d"
+                disable_mlock = true
+                ui            = false
+                """.formatted(hclString(directory.resolve("data")), port, port, port + 1);
+    }
+
+    // HCL takes forward slashes on Windows too, and a backslash would start an escape
+    private static String hclString(Path path) {
+        return path.toAbsolutePath().toString().replace('\\', '/').replace("\"", "\\\"");
+    }
+
+    private void stopLeftOver() throws IOException {
+        Path pidFile = directory.resolve(PID_FILE);
+        if (!Files.exists(pidFile)) {
+            return;
+        }
+        long pid;
+        try {
+            pid = Long.parseLong(Files.readString(pidFile, StandardCharsets.US_ASCII).trim());
+        } catch (NumberFormatException e) {
+            Files.delete(pidFile);
+            return;
+        }
+        Optional<ProcessHandle> handle = ProcessHandle.of(pid);
+        // a PID can be reused, so only a bao process is stopped
+        if (handle.isPresent() && handle.get().isAlive() && isBao(handle.get())) {
+            logger.info("Stopping the OpenBao server with PID {} that an earlier start left running", pid);
+            stop(handle.get());
+        }
+        Files.delete(pidFile);
+    }
+
+    private static boolean isBao(ProcessHandle handle) {
+        Optional<String> command = handle.info().command();
+        if (command.isEmpty()) {
+            return false;
+        }
+        Path name = Path.of(command.get()).getFileName();
+        return name != null && name.toString().startsWith("bao");
+    }
+
+    private void stop(ProcessHandle handle) {
+        handle.destroy();
+        try {
+            handle.onExit().get(STOP_WAIT.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            handle.destroyForcibly();
+        } catch (Exception e) {
+            logger.debug("OpenBao did not stop within {} seconds, so it is killed", STOP_WAIT.toSeconds());
+            handle.destroyForcibly();
+        }
+    }
+
+    private void logOutput(Process started) {
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(started.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                logger.debug("bao: {}", line);
+            }
+        } catch (IOException e) {
+            logger.debug("The output of OpenBao ended: {}", e.getMessage());
+        }
+    }
+
+    private static void restrictFolder(Path folder) throws IOException {
+        try {
+            Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwx------"));
+        } catch (UnsupportedOperationException e) {
+            // Windows: the folder inherits the ACL of userdata
+        }
+    }
+}
