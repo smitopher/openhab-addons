@@ -15,10 +15,18 @@ package org.openhab.secrets.openbao.internal;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.openhab.secrets.openbao.internal.EmbeddedKeyTest.MemoryStorage;
 
@@ -63,5 +71,27 @@ class EmbeddedOpenBaoTest {
         EmbeddedException e = assertThrows(EmbeddedException.class,
                 () -> EmbeddedOpenBao.checkKey(directory, otherKey));
         assertTrue(String.valueOf(e.getMessage()).contains("cleared TPM"), e.getMessage());
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void folderIsOnlyForTheOwnerOnPosix(@TempDir Path directory) throws Exception {
+        Path folder = Files.createDirectory(directory.resolve("openbao"),
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwxr-xr-x")));
+        BaoProcess.restrictFolder(folder);
+        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(folder)));
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void folderAndItsFilesAreOnlyForTheOwnerOnWindows(@TempDir Path directory) throws Exception {
+        Path folder = Files.createDirectories(directory.resolve("openbao").resolve("data"));
+        Path file = Files.writeString(folder.resolve("raft.db"), "data");
+        BaoProcess.restrictFolder(directory.resolve("openbao"));
+        for (Path path : List.of(directory.resolve("openbao"), folder, file)) {
+            List<AclEntry> acl = Files.getFileAttributeView(path, AclFileAttributeView.class).getAcl();
+            assertEquals(1, acl.size(), path + ": " + acl);
+            assertEquals(Files.getOwner(file), acl.get(0).principal(), path.toString());
+        }
     }
 }

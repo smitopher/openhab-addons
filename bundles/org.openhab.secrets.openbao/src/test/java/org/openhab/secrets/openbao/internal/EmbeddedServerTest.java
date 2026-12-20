@@ -27,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -62,6 +63,7 @@ class EmbeddedServerTest {
     private static class Recorder implements EmbeddedServer.Listener {
         final CompletableFuture<OpenBaoStore> ready = new CompletableFuture<>();
         final CompletableFuture<String> unavailable = new CompletableFuture<>();
+        volatile String lastReason = "none";
 
         @Override
         public void ready(OpenBaoStore store) {
@@ -70,7 +72,17 @@ class EmbeddedServerTest {
 
         @Override
         public void unavailable(String reason) {
+            lastReason = reason;
             unavailable.complete(reason);
+        }
+
+        // a server that stops is started again later, so a timeout names the last reason
+        OpenBaoStore awaitReady() throws Exception {
+            try {
+                return ready.get(START_SECONDS, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                throw new AssertionError("Not ready after " + START_SECONDS + " s. Last reason: " + lastReason, e);
+            }
         }
     }
 
@@ -128,7 +140,7 @@ class EmbeddedServerTest {
     void firstStartSetsUpOpenBaoAndLaterStartsUnsealIt() throws Exception {
         MemoryStorage storage = new MemoryStorage(true);
         Recorder first = start(storage);
-        OpenBaoStore store = first.ready.get(START_SECONDS, TimeUnit.SECONDS);
+        OpenBaoStore store = first.awaitReady();
         SecretName name = SecretName.parse("test/router#password");
         store.put(name, "hunter2".toCharArray());
         assertEquals("hunter2", new String(store.get(name).orElseThrow()));
@@ -154,7 +166,7 @@ class EmbeddedServerTest {
 
         running.stop();
         Recorder second = start(storage);
-        OpenBaoStore unsealed = second.ready.get(START_SECONDS, TimeUnit.SECONDS);
+        OpenBaoStore unsealed = second.awaitReady();
         assertEquals("hunter2", new String(unsealed.get(name).orElseThrow()));
         assertEquals("pin", new String(unsealed.decrypt(ciphertext, "hue:bridge:1/password")));
         assertFalse(second.unavailable.isDone());
@@ -162,7 +174,7 @@ class EmbeddedServerTest {
 
     @Test
     void dataFromOtherHardwareIsRefused() throws Exception {
-        start(new MemoryStorage(true)).ready.get(START_SECONDS, TimeUnit.SECONDS);
+        start(new MemoryStorage(true)).awaitReady();
         Objects.requireNonNull(server).stop();
 
         Recorder other = start(new MemoryStorage(true));

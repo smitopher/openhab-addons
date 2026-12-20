@@ -16,13 +16,24 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryFlag;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.time.Duration;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -64,8 +75,8 @@ class BaoProcess {
      */
     synchronized void start(Path program, Consumer<Integer> onExit) throws IOException {
         Files.createDirectories(directory.resolve("data"));
-        restrictFolder(directory);
         stopLeftOver();
+        restrictFolder(directory);
         Path config = directory.resolve("config.hcl");
         Files.writeString(config, configuration(directory, port), StandardCharsets.UTF_8);
 
@@ -188,11 +199,42 @@ class BaoProcess {
         }
     }
 
-    private static void restrictFolder(Path folder) throws IOException {
-        try {
+    /**
+     * Gives only the account that runs openHAB access to the folder, like <code>rwx------</code>.
+     */
+    static void restrictFolder(Path folder) throws IOException {
+        if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
             Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwx------"));
-        } catch (UnsupportedOperationException e) {
-            // Windows: the folder inherits the ACL of userdata
+            return;
         }
+        if (!Files.getFileStore(folder).supportsFileAttributeView(AclFileAttributeView.class)) {
+            return;
+        }
+        // Windows: the folder inherits the ACL of userdata, which often lets every user read it. A new file has the
+        // default owner of the account that runs openHAB, which can differ from the owner of the folder.
+        Path probe = Files.createTempFile(folder, ".", ".tmp");
+        UserPrincipal owner;
+        try {
+            owner = Files.getOwner(probe);
+        } finally {
+            Files.delete(probe);
+        }
+        // Windows does not pass a new ACL of a folder to the files that already exist in it
+        try (Stream<Path> paths = Files.walk(folder)) {
+            for (Path path : (Iterable<Path>) paths::iterator) {
+                restrictToOwner(path, owner);
+            }
+        }
+    }
+
+    private static void restrictToOwner(Path path, UserPrincipal owner) throws IOException {
+        AclEntry.Builder entry = AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
+                .setPermissions(EnumSet.allOf(AclEntryPermission.class));
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            entry.setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT);
+        }
+        AclFileAttributeView view = Files.getFileAttributeView(path, AclFileAttributeView.class,
+                LinkOption.NOFOLLOW_LINKS);
+        view.setAcl(List.of(entry.build()));
     }
 }
