@@ -25,7 +25,7 @@ The add-on has two modes:
 
 ## Embedded Mode
 
-Embedded mode is the default.
+Embedded mode is the default, so the add-on starts its server as soon as you install it, also before you change a setting.
 The add-on does everything that [Configure OpenBao](#configure-openbao) and [Enroll openHAB](#enroll-openhab) describe for external mode:
 
 1. It uses the `bao` program from the setting `baoPath`, or else `bao` from the `PATH`.

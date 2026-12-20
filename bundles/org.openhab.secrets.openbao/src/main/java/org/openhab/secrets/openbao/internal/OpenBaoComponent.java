@@ -37,13 +37,14 @@ import org.osgi.service.component.annotations.Reference;
  * copies the component properties into the service properties. The settings include the wrapping token, and every
  * client of the service registry, such as the Karaf console, can read service properties.
  * <p>
- * The component does not start without a platform backend. It has no modified method on purpose: a configuration
- * change restarts it, and the new registration tells core to resolve waiting references again.
+ * The component does not start without a platform backend. It starts without a configuration, so the add-on runs in
+ * embedded mode, its default, as soon as it is installed. It has no modified method on purpose: a configuration change
+ * restarts it, and the new registration tells core to resolve waiting references again.
  *
  * @author Christopher Smith - Initial contribution
  */
 @NonNullByDefault
-@Component(configurationPid = OpenBaoProvider.CONFIGURATION_PID, configurationPolicy = ConfigurationPolicy.REQUIRE)
+@Component(configurationPid = OpenBaoProvider.CONFIGURATION_PID, configurationPolicy = ConfigurationPolicy.OPTIONAL)
 public class OpenBaoComponent {
 
     private static final String[] SERVICES = { SecretProvider.class.getName(), EncryptionProvider.class.getName() };
