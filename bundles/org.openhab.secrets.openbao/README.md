@@ -7,30 +7,37 @@ This add-on keeps the secrets of openHAB in [OpenBao](https://openbao.org), so t
 
 The add-on has two modes:
 
-- **External** (the default): openHAB connects to an OpenBao server that you run.
-  The add-on uses only the API that OpenBao shares with HashiCorp Vault, so Vault may also work, but it is not tested.
-- **Embedded**: openHAB runs its own OpenBao server on this host and sets it up by itself.
+- **Embedded** (the default): openHAB runs its own OpenBao server on this host and sets it up by itself.
   See [Embedded Mode](#embedded-mode).
+- **External**: openHAB connects to an OpenBao server that you run.
+  The add-on uses only the API that OpenBao shares with HashiCorp Vault, so Vault may also work, but it is not tested.
 
 ## Requirements
 
 - **Platform secure storage.**
   openHAB logs in to OpenBao with an AppRole, and hardware must protect its `secret_id`.
-  Set a backend in Settings → System Services → Secrets Platform Storage, for example a TPM with `systemd-creds` or a YubiKey with `pkcs11`.
+  openHAB finds a TPM or a Secure Enclave by itself.
+  On other hosts, set a backend in Settings → System Services → Secrets Platform Storage, for example a YubiKey with `pkcs11`.
+  The backend `software` is NOT SECURE: anyone with a copy of the user data can read every secret.
   Without a backend, the add-on does not start.
 - **An OpenBao server with TLS** in external mode.
   openHAB accepts `http` only for a server on the same host.
 
 ## Embedded Mode
 
-Set `mode` to `embedded`.
-The add-on then does everything that [Configure OpenBao](#configure-openbao) and [Enroll openHAB](#enroll-openhab) describe for external mode:
+Embedded mode is the default.
+The add-on does everything that [Configure OpenBao](#configure-openbao) and [Enroll openHAB](#enroll-openhab) describe for external mode:
 
 1. It uses the `bao` program from the setting `baoPath`, or else `bao` from the `PATH`.
    Without either, it downloads OpenBao 2.7.4 from GitHub and refuses the download if its SHA-256 hash differs from the hash in the add-on.
 1. It runs `bao server` on `127.0.0.1`, on the port from the setting `port` and the next one.
-   The server keeps its data in `userdata/openbao`, encrypted by OpenBao, and has no web UI.
-1. On the first start, it initializes OpenBao, creates the KV and Transit engines, the Transit key, a policy and an AppRole for openHAB, and then revokes the root token.
+   The server keeps its data in `userdata/openbao`, encrypted by OpenBao.
+1. On the first start, it initializes OpenBao, and creates the KV and Transit engines, the Transit key, a policy and an AppRole for openHAB.
+   It also enables a login with a user name and a password for people, and then revokes the root token.
+1. The server writes an audit log to `userdata/openbao/audit.log`.
+   The log records each request, with hashes in place of secret values.
+   OpenBao does not rotate the log, so the log grows with each request.
+   While OpenBao cannot write the log, for example on a full disk, it refuses every request.
 1. On every start, it unseals OpenBao without a person.
 
 openHAB keeps the unseal key and the AppRole credentials in `userdata/openbao/state.sealed`.
@@ -82,10 +89,40 @@ The commands also work in external mode.
 The `put` and `encrypt` commands ask for the value two times, and they do not show what you type.
 So the value is not on the command line, in the console history or in a log.
 
-### Start Over
+### The Web UI
 
-To start with an empty OpenBao server, stop openHAB, delete the folder `userdata/openbao`, and start openHAB.
-All secrets in the embedded server are then lost.
+The setting `webUi` enables the OpenBao web UI at `http://127.0.0.1:8210/ui`.
+The server listens only on `127.0.0.1`, so the web UI is not on the network.
+From another computer, open an SSH tunnel to the openHAB host, for example `ssh -L 8210:127.0.0.1:8210 openhab-host`.
+
+To log in, add a user in the console:
+
+```shell
+openhab:openbao user alice
+```
+
+The command asks for the password two times, and it does not show what you type.
+Run the command again to change the password.
+In the web UI, select the method **Userpass**.
+A user can read, write and delete the secrets of openHAB and encrypt values, but a user cannot decrypt an `${ENCRYPTED:}` value.
+
+An embedded server that alpha 3 or older created has no login for people.
+The `user` command then names the reset, which creates the server again.
+
+### Reset
+
+A reset deletes every secret of the embedded server, its recovery key and its audit log.
+The command asks you to type `RESET`:
+
+```shell
+openhab:openbao reset
+```
+
+The add-on then starts an empty OpenBao server.
+With a writable backend, the add-on also replaces the key of embedded mode.
+With `systemd-creds`, the key that root sealed stays.
+Show the new recovery key with `openhab:openbao recovery`.
+Store the secrets again, and encrypt the `${ENCRYPTED:}` values again.
 
 ## Configure OpenBao
 
@@ -178,7 +215,7 @@ Then destroy the old `secret_id` in OpenBao.
 
 | Setting         | Default    | Description                                                                                            |
 | --------------- | ---------- | ------------------------------------------------------------------------------------------------------ |
-| `mode`          | `external` | `external` connects to your server, `embedded` runs a server in openHAB.                               |
+| `mode`          | `embedded` | `embedded` runs a server in openHAB, `external` connects to your server.                               |
 | `url`           | ---------- | The address of the server, for example `https://openbao.example.org:8200`.                             |
 | `caCertificate` | ---------- | The PEM certificate of the CA that signed the server certificate. Empty: the Java trust store is used. |
 | `namespace`     | ---------- | The OpenBao namespace of the engines and the AppRole. Empty: the root namespace.                       |
@@ -190,6 +227,7 @@ Then destroy the old `secret_id` in OpenBao.
 | `transitKey`    | `openhab`  | The name of the Transit key. The key must have `derived=true`.                                         |
 | `baoPath`       | ---------- | Embedded mode: the path of the `bao` program. Empty: `bao` from the `PATH`, or a pinned download.      |
 | `port`          | `8210`     | Embedded mode: the port of the server on `127.0.0.1`. The server also uses the next port.              |
+| `webUi`         | `false`    | Embedded mode: serves the OpenBao web UI on `127.0.0.1`.                                               |
 
 In embedded mode, the add-on ignores `url`, `caCertificate`, `namespace`, `roleId` and `wrappingToken`.
 A change of a setting restarts the add-on.

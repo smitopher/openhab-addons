@@ -56,15 +56,18 @@ class BaoProcess {
 
     private final Path directory;
     private final int port;
+    private final boolean webUi;
     private @Nullable Process process;
 
     /**
      * @param directory the data folder, for example <code>userdata/openbao</code>
      * @param port the API port on 127.0.0.1. The cluster port is the next one.
+     * @param webUi <code>true</code> to serve the OpenBao web UI on the API port
      */
-    BaoProcess(Path directory, int port) {
+    BaoProcess(Path directory, int port, boolean webUi) {
         this.directory = directory;
         this.port = port;
+        this.webUi = webUi;
     }
 
     /**
@@ -78,7 +81,7 @@ class BaoProcess {
         stopLeftOver();
         restrictFolder(directory);
         Path config = directory.resolve("config.hcl");
-        Files.writeString(config, configuration(directory, port), StandardCharsets.UTF_8);
+        Files.writeString(config, configuration(directory, port, webUi), StandardCharsets.UTF_8);
 
         ProcessBuilder builder = new ProcessBuilder(program.toString(), "server", "-config=" + config);
         builder.directory(directory.toFile());
@@ -120,7 +123,7 @@ class BaoProcess {
         return running != null && running.isAlive();
     }
 
-    static String configuration(Path directory, int port) {
+    static String configuration(Path directory, int port, boolean webUi) {
         return """
                 storage "raft" {
                   path    = "%s"
@@ -135,8 +138,17 @@ class BaoProcess {
                 api_addr      = "http://127.0.0.1:%d"
                 cluster_addr  = "http://127.0.0.1:%d"
                 disable_mlock = true
-                ui            = false
-                """.formatted(hclString(directory.resolve("data")), port, port, port + 1);
+                ui            = %b
+
+                # OpenBao refuses every request while it cannot write the audit log, so the log stays in the data folder
+                audit "file" "file" {
+                  options {
+                    file_path = "%s"
+                    mode      = "0600"
+                  }
+                }
+                """.formatted(hclString(directory.resolve("data")), port, port, port + 1, webUi,
+                hclString(directory.resolve(EmbeddedOpenBao.AUDIT_FILE)));
     }
 
     // HCL takes forward slashes on Windows too, and a backslash would start an escape

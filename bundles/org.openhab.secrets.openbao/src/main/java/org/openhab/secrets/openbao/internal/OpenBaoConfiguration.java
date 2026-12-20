@@ -24,7 +24,7 @@ public class OpenBaoConfiguration {
     public static final String MODE_EXTERNAL = "external";
     public static final String MODE_EMBEDDED = "embedded";
 
-    public String mode = MODE_EXTERNAL;
+    public String mode = MODE_EMBEDDED;
     public String url = "";
     public String caCertificate = "";
     public String namespace = "";
@@ -36,4 +36,5 @@ public class OpenBaoConfiguration {
     public String transitKey = "openhab";
     public String baoPath = "";
     public int port = 8210;
+    public boolean webUi = false;
 }

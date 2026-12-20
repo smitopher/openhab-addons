@@ -47,6 +47,7 @@ class OpenBaoConsoleCommandTest {
         final Deque<String> answers = new ArrayDeque<>();
         final List<String> lines = new ArrayList<>();
         final List<@Nullable Character> masks = new ArrayList<>();
+        final List<String> prompts = new ArrayList<>();
 
         ScriptedConsole(String... answers) {
             this.answers.addAll(List.of(answers));
@@ -70,12 +71,45 @@ class OpenBaoConsoleCommandTest {
         @Override
         public String readLine(String prompt, @Nullable Character mask) {
             masks.add(mask);
+            prompts.add(prompt);
             return answers.removeFirst();
         }
 
         String output() {
             return String.join("\n", lines);
         }
+    }
+
+    @Test
+    void resetRunsOnlyAfterTheTypedWord() throws Exception {
+        for (String answer : new String[] { "", "reset", "yes", "RESE" }) {
+            ScriptedConsole console = new ScriptedConsole(answer);
+            command.execute(new String[] { "reset" }, console);
+            assertTrue(console.output().contains("Nothing was deleted"), console.output());
+        }
+        verify(provider, never()).reset();
+
+        ScriptedConsole console = new ScriptedConsole("RESET");
+        command.execute(new String[] { "reset" }, console);
+
+        verify(provider).reset();
+        assertTrue(console.output().contains("EVERY secret"), console.output());
+        assertEquals(java.util.Arrays.asList((Character) null), console.masks);
+    }
+
+    @Test
+    void userSetsAPasswordWithHiddenInput() throws Exception {
+        ScriptedConsole console = new ScriptedConsole("correct-horse", "correct-horse");
+        command.execute(new String[] { "user", "alice" }, console);
+        verify(provider).setUserPassword(eq("alice"), any(char[].class));
+        assertEquals(List.of("Password: ", "Password again: "), console.prompts);
+        assertEquals(List.of('*', '*'), console.masks);
+        assertFalse(console.output().contains("correct-horse"));
+
+        ScriptedConsole invalid = new ScriptedConsole();
+        command.execute(new String[] { "user", "Alice Smith" }, invalid);
+        assertTrue(invalid.masks.isEmpty());
+        verify(provider, never()).setUserPassword(eq("Alice Smith"), any(char[].class));
     }
 
     @Test

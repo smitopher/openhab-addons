@@ -144,9 +144,22 @@ class OpenBaoClient {
      */
     Response send(String method, String path, @Nullable String token, @Nullable JsonObject body, String contentType,
             Map<String, String> parameters) throws OpenBaoException {
+        return send(method, path, token, body, contentType, parameters, TIMEOUT);
+    }
+
+    /**
+     * Sends a request with a longer wait for the answer than {@link #TIMEOUT}.
+     */
+    Response send(String method, String path, @Nullable String token, @Nullable JsonObject body, Duration timeout)
+            throws OpenBaoException {
+        return send(method, path, token, body, CONTENT_TYPE_JSON, Map.of(), timeout);
+    }
+
+    private Response send(String method, String path, @Nullable String token, @Nullable JsonObject body,
+            String contentType, Map<String, String> parameters, Duration timeout) throws OpenBaoException {
         // no redirects: Jetty would send the token to the new location, which may be another host
         Request request = httpClient.newRequest(apiBase + path).method(method).followRedirects(false)
-                .timeout(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+                .timeout(timeout.toMillis(), TimeUnit.MILLISECONDS);
         request.headers(headers -> {
             headers.put(HttpHeader.ACCEPT, CONTENT_TYPE_JSON);
             if (token != null) {
@@ -168,7 +181,7 @@ class OpenBaoClient {
             Thread.currentThread().interrupt();
             throw new OpenBaoException("The request to OpenBao was interrupted", e);
         } catch (TimeoutException e) {
-            throw new OpenBaoException("OpenBao did not answer within " + TIMEOUT.toSeconds() + " seconds", e);
+            throw new OpenBaoException("OpenBao did not answer within " + timeout.toSeconds() + " seconds", e);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             throw new OpenBaoException("Cannot reach OpenBao: " + (cause != null ? cause.getMessage() : e.getMessage()),

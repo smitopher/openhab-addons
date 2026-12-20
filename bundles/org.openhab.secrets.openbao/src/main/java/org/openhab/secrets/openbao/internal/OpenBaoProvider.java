@@ -175,7 +175,7 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
             String wrappingToken = config.wrappingToken.trim();
             if (environment != null && OpenBaoConfiguration.MODE_EMBEDDED.equals(config.mode.trim())) {
                 initial = new Unavailable("The embedded OpenBao server is starting");
-                server = new EmbeddedServer(environment, storage, checked, config.baoPath, started, clock,
+                server = new EmbeddedServer(environment, storage, checked, config.baoPath, config.webUi, started, clock,
                         new EmbeddedServer.Listener() {
                             @Override
                             public void ready(OpenBaoStore store) {
@@ -289,7 +289,7 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     @Override
     public Optional<URI> getManagementUrl() {
         OpenBaoSettings current = settings;
-        // the embedded server has no web UI
+        // the web UI of the embedded server listens only on 127.0.0.1, so a link from another computer would fail
         return current == null || embedded != null ? Optional.empty() : Optional.of(current.managementUri());
     }
 
@@ -305,6 +305,31 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
             throw new EmbeddedException("The OpenBao add-on does not run in embedded mode.");
         }
         return server.takeRecoveryKey();
+    }
+
+    /**
+     * Deletes every secret of the embedded server, and starts it again with an empty OpenBao.
+     *
+     * @throws EmbeddedException if the add-on does not run in embedded mode
+     */
+    void reset() throws EmbeddedException, IOException {
+        EmbeddedServer server = embedded;
+        if (server == null) {
+            throw new EmbeddedException("The OpenBao add-on does not run in embedded mode.");
+        }
+        server.reset();
+    }
+
+    /**
+     * Sets the password of a person who logs in to the web UI of the embedded server.
+     *
+     * @throws EmbeddedException if the add-on does not run in embedded mode
+     */
+    void setUserPassword(String user, char[] password) throws SecretProviderException, EmbeddedException {
+        if (embedded == null) {
+            throw new EmbeddedException("The OpenBao add-on does not run in embedded mode. Add users on your server.");
+        }
+        store().setUserPassword(user, password);
     }
 
     @Override

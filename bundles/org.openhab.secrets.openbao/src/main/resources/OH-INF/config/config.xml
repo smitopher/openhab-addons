@@ -21,12 +21,13 @@
 
 		<parameter name="mode" type="text" required="true" groupName="connection">
 			<label>Mode</label>
-			<description>External: openHAB connects to an OpenBao server that you run. Embedded: openHAB runs its own OpenBao
-				server on this host, and sets it up by itself.</description>
-			<default>external</default>
+			<description>Embedded: openHAB runs its own OpenBao server on this host, and sets it up by itself. External:
+				openHAB
+				connects to an OpenBao server that you run.</description>
+			<default>embedded</default>
 			<options>
-				<option value="external">External</option>
 				<option value="embedded">Embedded</option>
+				<option value="external">External</option>
 			</options>
 			<limitToOptions>true</limitToOptions>
 		</parameter>
@@ -76,6 +77,15 @@
 			<label>Port</label>
 			<description>The port of the embedded server on 127.0.0.1. The server also uses the next port.</description>
 			<default>8210</default>
+			<advanced>true</advanced>
+		</parameter>
+		<parameter name="webUi" type="boolean" groupName="embedded">
+			<label>Web UI</label>
+			<description>Serves the OpenBao web UI of the embedded server at http://127.0.0.1:&lt;port&gt;/ui, only on this
+				host.
+				From another computer, reach it through an SSH tunnel. Log in with a user from 'openhab:openbao user'
+				in the console.</description>
+			<default>false</default>
 			<advanced>true</advanced>
 		</parameter>
 

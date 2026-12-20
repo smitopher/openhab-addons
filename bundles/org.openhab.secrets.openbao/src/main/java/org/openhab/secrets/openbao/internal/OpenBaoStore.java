@@ -168,6 +168,29 @@ class OpenBaoStore {
     /**
      * Deletes a secret with all its versions, or only a field if the name selects one.
      */
+    /**
+     * Sets the password of a person who logs in to the web UI of the embedded server, and creates the user if needed.
+     * The user gets the policy for people, see {@link EmbeddedOpenBao#peoplePolicy(OpenBaoSettings)}.
+     */
+    void setUserPassword(String user, char[] password) throws OpenBaoException {
+        JsonObject body = new JsonObject();
+        body.addProperty("password", new String(password));
+        JsonArray policies = new JsonArray();
+        policies.add(EmbeddedOpenBao.PEOPLE_POLICY);
+        body.add("token_policies", policies);
+        Response response = call("POST", "auth/userpass/users/" + user, body, OpenBaoClient.CONTENT_TYPE_JSON,
+                Map.of());
+        if (response.status() == 403) {
+            throw new OpenBaoException(response.status(),
+                    "openHAB may not create users on this OpenBao server. A server"
+                            + " that alpha 3 or older set up has no login for people. 'openhab:openbao reset' sets the server up"
+                            + " again, and deletes every secret in it.");
+        }
+        if (!response.isSuccess()) {
+            throw response.failure("set the password of the user '" + user + "'");
+        }
+    }
+
     void remove(SecretName name) throws OpenBaoException {
         Response response;
         String field = name.field();

@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -46,6 +47,10 @@ class OpenBaoConsoleCommand extends AbstractConsoleCommandExtension {
     static final String REMOVE = "remove";
     static final String LIST = "list";
     static final String ENCRYPT = "encrypt";
+    static final String USER = "user";
+    static final String RESET = "reset";
+    static final String RESET_WORD = "RESET";
+    private static final Pattern USER_NAME = Pattern.compile("[a-z0-9][a-z0-9._-]{0,63}");
 
     private static final Character MASK = '*';
 
@@ -64,7 +69,10 @@ class OpenBaoConsoleCommand extends AbstractConsoleCommandExtension {
                 buildCommandUsage(ENCRYPT + " <UID> <parameter>",
                         "asks for a value and prints an ${ENCRYPTED:} value for this parameter of this Thing or channel"),
                 buildCommandUsage(RECOVERY,
-                        "shows the recovery key of the embedded OpenBao server once, and then deletes it"));
+                        "shows the recovery key of the embedded OpenBao server once, and then deletes it"),
+                buildCommandUsage(USER + " <name>",
+                        "asks for a password, and lets this person log in to the web UI of the embedded OpenBao server"),
+                buildCommandUsage(RESET, "deletes every secret of the embedded OpenBao server, and starts it empty"));
     }
 
     @Override
@@ -100,6 +108,18 @@ class OpenBaoConsoleCommand extends AbstractConsoleCommandExtension {
                 case ENCRYPT -> {
                     if (args.length == 3) {
                         encrypt(args[1], args[2], console);
+                        return;
+                    }
+                }
+                case USER -> {
+                    if (args.length == 2) {
+                        user(args[1], console);
+                        return;
+                    }
+                }
+                case RESET -> {
+                    if (args.length == 1) {
+                        reset(console);
                         return;
                     }
                 }
@@ -142,6 +162,44 @@ class OpenBaoConsoleCommand extends AbstractConsoleCommandExtension {
         console.println("Stored. Use it as ${SECRET:" + OpenBaoProvider.PROVIDER_ID + "/" + name + "}");
     }
 
+    private void user(String name, Console console) throws SecretProviderException, EmbeddedException, IOException {
+        if (!USER_NAME.matcher(name).matches()) {
+            console.println("A user name has up to 64 lowercase letters, digits, dots, hyphens and underscores.");
+            return;
+        }
+        char @Nullable [] password = readValue(console, "Password");
+        if (password == null) {
+            return;
+        }
+        try {
+            provider.setUserPassword(name, password);
+        } finally {
+            Arrays.fill(password, '\0');
+        }
+        console.println("Set the password of '" + name + "'. With the setting webUi on, log in to the web UI of the"
+                + " embedded OpenBao server with the method Userpass. Each read of a value is in the audit log.");
+    }
+
+    private void reset(Console console) throws EmbeddedException, IOException {
+        console.println("A reset deletes EVERY secret of the embedded OpenBao server, and its recovery key. It cannot"
+                + " be undone. Things with ${SECRET:openbao/...} references wait until you store the values again,"
+                + " and ${ENCRYPTED:openbao/...} values must be encrypted again.");
+        String answer;
+        try {
+            answer = console.readLine("Type " + RESET_WORD + " to delete every secret: ", null);
+        } catch (UnsupportedOperationException e) {
+            console.println("This console cannot read input. Use the Karaf console.");
+            return;
+        }
+        if (!RESET_WORD.equals(answer.trim())) {
+            console.println("Nothing was deleted.");
+            return;
+        }
+        provider.reset();
+        console.println("Deleted every secret. The embedded OpenBao server starts again, empty. Show its new recovery"
+                + " key with 'openhab:openbao " + RECOVERY + "'.");
+    }
+
     private void list(Console console) throws SecretProviderException {
         List<SecretInfo> secrets = provider.list().stream().sorted(Comparator.comparing(SecretInfo::name)).toList();
         if (secrets.isEmpty()) {
@@ -171,11 +229,18 @@ class OpenBaoConsoleCommand extends AbstractConsoleCommandExtension {
 
     // asks twice, because a typing error in a hidden value is not visible
     private char @Nullable [] readValue(Console console) throws IOException {
+        return readValue(console, "Value");
+    }
+
+    /**
+     * @param label what the prompts ask for, for example "Value" or "Password"
+     */
+    private char @Nullable [] readValue(Console console, String label) throws IOException {
         String first;
         String second;
         try {
-            first = console.readLine("Value: ", MASK);
-            second = console.readLine("Value again: ", MASK);
+            first = console.readLine(label + ": ", MASK);
+            second = console.readLine(label + " again: ", MASK);
         } catch (UnsupportedOperationException e) {
             console.println("This console cannot read hidden input. Use the Karaf console.");
             return null;

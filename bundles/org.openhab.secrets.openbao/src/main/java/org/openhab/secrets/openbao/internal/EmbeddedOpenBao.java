@@ -20,7 +20,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -58,10 +61,14 @@ class EmbeddedOpenBao {
     static final String RECOVERY_FILE = "recovery.sealed";
     static final String ROLE = "openhab";
     static final String POLICY = "openhab";
+    static final String PEOPLE_POLICY = "people";
+    static final String AUDIT_FILE = "audit.log";
+    static final String BIN_FOLDER = "bin";
 
     static final String STATE_PURPOSE = "state of the embedded OpenBao server";
     private static final String RECOVERY_PURPOSE = "recovery key of the embedded OpenBao server";
     private static final Duration READY_TIMEOUT = Duration.ofSeconds(60);
+    private static final Duration INIT_TIMEOUT = Duration.ofMinutes(2);
     private static final Duration POLL_INTERVAL = Duration.ofMillis(250);
     private static final Gson GSON = new Gson();
 
@@ -126,7 +133,7 @@ class EmbeddedOpenBao {
         } else {
             state = parse(readState(directory, key).orElseThrow(() -> new EmbeddedException(
                     "OpenBao in " + directory + " is initialized, but openHAB has no key for it. Restore " + STATE_FILE
-                            + " from the backup that holds this data, or delete the folder " + directory
+                            + " from the backup that holds this data, or run 'openhab:openbao reset' in the console"
                             + " to start with an empty OpenBao.")));
         }
         String unsealKey = required(state.unsealKey, "unseal key");
@@ -172,7 +179,9 @@ class EmbeddedOpenBao {
         // one key: the add-on needs every share to unseal, so more shares would only be more copies on one disk
         body.addProperty("secret_shares", 1);
         body.addProperty("secret_threshold", 1);
-        Response response = client.send("PUT", "sys/init", null, body);
+        // the keys exist only in this answer, so a timeout would lose them. A new Raft node first waits for its
+        // leader election, which takes about 10 seconds even on a fast host.
+        Response response = client.send("PUT", "sys/init", null, body, INIT_TIMEOUT);
         if (!response.isSuccess()) {
             throw response.failure("initialize OpenBao");
         }
@@ -223,6 +232,16 @@ class EmbeddedOpenBao {
         if (!enabled.isSuccess() && !isInUse(enabled)) {
             throw enabled.failure("enable AppRole");
         }
+        JsonObject userpass = new JsonObject();
+        userpass.addProperty("type", "userpass");
+        Response people = client.send("POST", "sys/auth/userpass", token, userpass);
+        if (!people.isSuccess() && !isInUse(people)) {
+            throw people.failure("enable the user name and password login");
+        }
+        JsonObject peoplePolicy = new JsonObject();
+        peoplePolicy.addProperty("policy", peoplePolicy(settings));
+        expect(client.send("POST", "sys/policies/acl/" + PEOPLE_POLICY, token, peoplePolicy),
+                "write the policy for people");
         JsonObject policy = new JsonObject();
         policy.addProperty("policy", policy(settings));
         expect(client.send("POST", "sys/policies/acl/" + POLICY, token, policy), "write the policy");
@@ -277,7 +296,56 @@ class EmbeddedOpenBao {
                 path "%3$s/decrypt/%4$s" {
                   capabilities = ["update"]
                 }
+                # OpenBao compares a list parameter as a whole, so the allowed value is the list ["%5$s"]
+                path "auth/userpass/users/*" {
+                  capabilities = ["create", "update"]
+                  allowed_parameters = {
+                    "password"       = []
+                    "token_policies" = [["%5$s"], "%5$s"]
+                  }
+                }
+                """.formatted(settings.kvMount(), prefix, settings.transitMount(), settings.transitKey(),
+                PEOPLE_POLICY);
+    }
+
+    /**
+     * The policy of the people who log in to the web UI. It allows no more than the policy of openHAB, except that it
+     * lists the top level of the KV engine for the web UI, and it cannot decrypt, because only openHAB decrypts.
+     */
+    static String peoplePolicy(OpenBaoSettings settings) {
+        String prefix = settings.kvPathPrefix().isEmpty() ? "" : settings.kvPathPrefix() + "/";
+        return """
+                path "%1$s/data/%2$s*" {
+                  capabilities = ["create", "read", "update", "patch", "delete"]
+                }
+                path "%1$s/metadata/%2$s*" {
+                  capabilities = ["read", "list", "delete"]
+                }
+                path "%1$s/metadata/" {
+                  capabilities = ["list"]
+                }
+                path "%3$s/encrypt/%4$s" {
+                  capabilities = ["update"]
+                }
                 """.formatted(settings.kvMount(), prefix, settings.transitMount(), settings.transitKey());
+    }
+
+    /**
+     * Deletes the data folder for a reset, except the folder of the downloaded program.
+     */
+    static void deleteData(Path directory) throws IOException {
+        if (!Files.isDirectory(directory)) {
+            return;
+        }
+        List<Path> paths;
+        try (Stream<Path> walk = Files.walk(directory)) {
+            paths = walk.filter(path -> !path.equals(directory))
+                    .filter(path -> !directory.relativize(path).startsWith(BIN_FOLDER))
+                    .sorted(Comparator.reverseOrder()).toList();
+        }
+        for (Path path : paths) {
+            Files.delete(path);
+        }
     }
 
     private void mount(String token, String path, String type, boolean kvVersion2) throws OpenBaoException {

@@ -207,6 +207,7 @@ class OpenBaoServerTest {
     @Test
     void enrollmentKvAndTransitWorkWithARealServer() throws Exception {
         Map<String, Object> properties = new HashMap<>();
+        properties.put("mode", "external");
         properties.put("url", url);
         properties.put("roleId", roleId());
         String ca = caCertificate;

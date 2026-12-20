@@ -20,10 +20,12 @@ import java.util.Optional;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.client.HttpClient;
+import org.openhab.core.secrets.PlatformKeyException;
 import org.openhab.core.secrets.PlatformSecureStorage;
 import org.openhab.secrets.openbao.internal.EmbeddedOpenBao.Credentials;
 import org.slf4j.Logger;
@@ -76,11 +78,13 @@ class EmbeddedServer {
 
     private @Nullable EmbeddedKey key;
     private @Nullable ScheduledFuture<?> task;
+    // held for the whole of a start, so a reset waits until a running start has ended
+    private final ReentrantLock runLock = new ReentrantLock();
     private int generation;
     private boolean stopped;
 
     EmbeddedServer(Environment environment, PlatformSecureStorage storage, OpenBaoSettings settings, String baoPath,
-            HttpClient httpClient, Clock clock, Listener listener) {
+            boolean webUi, HttpClient httpClient, Clock clock, Listener listener) {
         this.environment = environment;
         this.storage = storage;
         this.settings = settings;
@@ -88,7 +92,7 @@ class EmbeddedServer {
         this.clock = clock;
         this.listener = listener;
         int port = settings.serverUri().getPort();
-        this.process = new BaoProcess(environment.directory(), port);
+        this.process = new BaoProcess(environment.directory(), port, webUi);
         this.openBao = new EmbeddedOpenBao(environment.directory(), settings, httpClient, clock);
     }
 
@@ -134,6 +138,62 @@ class EmbeddedServer {
         return recovery;
     }
 
+    /**
+     * Deletes every secret: stops the server, deletes its data, and starts it again with an empty OpenBao. With a
+     * writable platform secure storage, the key of embedded mode is replaced too. A read-only storage keeps the key
+     * that
+     * root sealed. The downloaded program stays.
+     */
+    void reset() throws EmbeddedException, IOException {
+        EmbeddedKey old;
+        synchronized (this) {
+            if (stopped) {
+                throw new EmbeddedException("The OpenBao add-on is stopping.");
+            }
+            generation++;
+            ScheduledFuture<?> running = task;
+            if (running != null) {
+                running.cancel(false);
+            }
+            old = key;
+            key = null;
+        }
+        listener.unavailable("The embedded OpenBao server is being reset.");
+        process.stop();
+        runLock.lock();
+        try {
+            // the data goes first: a new key with the old data would look like a key from other hardware
+            EmbeddedOpenBao.deleteData(environment.directory());
+            if (storage.isWritable()) {
+                EmbeddedKey current = old;
+                boolean loaded = current == null;
+                if (current == null) {
+                    current = EmbeddedOpenBao.loadKey(storage);
+                }
+                EmbeddedKey next;
+                try {
+                    next = EmbeddedKey.replace(storage);
+                } catch (PlatformKeyException e) {
+                    throw new EmbeddedException("Cannot replace the key of embedded mode: " + e.getMessage(), e);
+                }
+                BaoBinary.reseal(environment.directory().resolve(EmbeddedOpenBao.BIN_FOLDER), current, next);
+                if (loaded) {
+                    current.clear();
+                }
+                next.clear();
+            }
+        } finally {
+            runLock.unlock();
+            if (old != null) {
+                old.clear();
+            }
+            synchronized (this) {
+                schedule(Duration.ZERO);
+            }
+        }
+        logger.info("Reset the embedded OpenBao server. All its secrets are deleted.");
+    }
+
     private void schedule(Duration delay) {
         if (stopped) {
             return;
@@ -143,6 +203,16 @@ class EmbeddedServer {
     }
 
     private void run(int scheduled) {
+        runLock.lock();
+        try {
+            runLocked(scheduled);
+        } finally {
+            runLock.unlock();
+        }
+    }
+
+    private void runLocked(int scheduled) {
+        int mine = scheduled;
         EmbeddedKey current;
         synchronized (this) {
             if (stopped || scheduled != generation) {
@@ -154,7 +224,8 @@ class EmbeddedServer {
             if (current == null) {
                 current = EmbeddedOpenBao.loadKey(storage);
                 synchronized (this) {
-                    if (stopped) {
+                    // a reset may have replaced the key in the meantime
+                    if (stopped || scheduled != generation) {
                         current.clear();
                         return;
                     }
@@ -173,6 +244,7 @@ class EmbeddedServer {
                 started = ++generation;
                 process.start(program, exitCode -> exited(started, exitCode));
             }
+            mine = started;
             Credentials credentials = openBao.open(current);
             OpenBaoClient client = openBao.client();
             OpenBaoStore store = new OpenBaoStore(client,
@@ -193,18 +265,21 @@ class EmbeddedServer {
             }
         } catch (EmbeddedException e) {
             // a setting or the data folder must change first, so the start is not repeated
-            failed(e.getMessage(), false);
+            failed(e.getMessage(), false, mine);
         } catch (OpenBaoException | IOException e) {
-            failed("The embedded OpenBao server cannot start: " + e.getMessage(), true);
+            failed("The embedded OpenBao server cannot start: " + e.getMessage(), true, mine);
         } catch (RuntimeException e) {
             logger.warn("The embedded OpenBao server cannot start", e);
-            failed("The embedded OpenBao server cannot start: " + e.getMessage(), true);
+            failed("The embedded OpenBao server cannot start: " + e.getMessage(), true, mine);
         }
     }
 
-    private void failed(@Nullable String reason, boolean retry) {
+    /**
+     * @param mine the generation of the failed start. A failure of a start that a reset or a stop replaced is ignored.
+     */
+    private void failed(@Nullable String reason, boolean retry, int mine) {
         synchronized (this) {
-            if (stopped) {
+            if (stopped || mine != generation) {
                 return;
             }
             generation++;

@@ -39,8 +39,43 @@ import org.openhab.secrets.openbao.internal.EmbeddedKeyTest.MemoryStorage;
 class EmbeddedOpenBaoTest {
 
     @Test
+    void webUiIsServedOnlyWhenTheSettingIsOn() {
+        String config = BaoProcess.configuration(Path.of("/var/lib/openhab/openbao"), 8210, true);
+        assertTrue(config.contains("ui            = true"), config);
+        assertTrue(config.contains("address     = \"127.0.0.1:8210\""), config);
+    }
+
+    @Test
+    void openHabMayCreatePeopleOnlyWithThePeoplePolicy() {
+        OpenBaoConfiguration config = new OpenBaoConfiguration();
+        String policy = EmbeddedOpenBao.policy(OpenBaoSettings.embedded(config));
+        assertTrue(policy.contains("\"token_policies\" = [[\"people\"], \"people\"]"), policy);
+        String people = EmbeddedOpenBao.peoplePolicy(OpenBaoSettings.embedded(config));
+        assertFalse(people.contains("decrypt"), people);
+        assertFalse(people.contains("auth/"), people);
+    }
+
+    @Test
+    void resetDeletesTheDataButKeepsTheProgram(@TempDir Path folder) throws Exception {
+        Path program = Files.createDirectories(folder.resolve("bin").resolve("2.7.4")).resolve("bao");
+        Files.writeString(program, "program");
+        Files.createDirectories(folder.resolve("data").resolve("raft"));
+        Files.writeString(folder.resolve("data").resolve("raft").resolve("raft.db"), "data");
+        Files.writeString(folder.resolve(EmbeddedOpenBao.STATE_FILE), "state");
+        Files.writeString(folder.resolve(EmbeddedOpenBao.AUDIT_FILE), "audit");
+
+        EmbeddedOpenBao.deleteData(folder);
+
+        assertTrue(Files.exists(program));
+        assertTrue(Files.exists(folder));
+        try (var files = Files.list(folder)) {
+            assertEquals(List.of(folder.resolve("bin")), files.toList());
+        }
+    }
+
+    @Test
     void serverListensOnlyOnTheLoopbackAddressWithoutWebUi() {
-        String config = BaoProcess.configuration(Path.of("/var/lib/openhab/openbao"), 8210);
+        String config = BaoProcess.configuration(Path.of("/var/lib/openhab/openbao"), 8210, false);
         assertTrue(config.contains("address     = \"127.0.0.1:8210\""), config);
         assertTrue(config.contains("cluster_addr  = \"http://127.0.0.1:8211\""), config);
         assertTrue(config.contains("ui            = false"), config);

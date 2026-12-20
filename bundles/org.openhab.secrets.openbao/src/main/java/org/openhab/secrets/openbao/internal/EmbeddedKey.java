@@ -73,6 +73,22 @@ class EmbeddedKey {
      * @throws EmbeddedException if the key does not exist and the backend is read-only, or the key is not valid
      * @throws PlatformKeyException if the backend cannot load or store the key
      */
+    /**
+     * Replaces the key in a writable platform secure storage with a new random key, for a reset.
+     *
+     * @throws PlatformKeyException if the backend cannot store the key
+     */
+    static EmbeddedKey replace(PlatformSecureStorage storage) throws PlatformKeyException {
+        byte[] bytes = new byte[KEY_SIZE];
+        RANDOM.nextBytes(bytes);
+        try {
+            storage.store(STORAGE_NAME, bytes);
+            return new EmbeddedKey(bytes);
+        } finally {
+            Arrays.fill(bytes, (byte) 0);
+        }
+    }
+
     static EmbeddedKey load(PlatformSecureStorage storage) throws EmbeddedException, PlatformKeyException {
         Optional<byte[]> loaded = storage.load(STORAGE_NAME);
         if (loaded.isPresent()) {

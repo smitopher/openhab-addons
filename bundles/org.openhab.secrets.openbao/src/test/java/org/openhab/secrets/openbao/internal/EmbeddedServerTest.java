@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -31,13 +32,18 @@ import java.util.concurrent.TimeoutException;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
+import org.eclipse.jetty.client.StringRequestContent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.openhab.secrets.openbao.internal.EmbeddedKeyTest.MemoryStorage;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * Runs embedded mode with a real <code>bao</code> program, named by the environment variable
@@ -61,7 +67,8 @@ class EmbeddedServerTest {
      * Records what the server reports.
      */
     private static class Recorder implements EmbeddedServer.Listener {
-        final CompletableFuture<OpenBaoStore> ready = new CompletableFuture<>();
+        // replaced before a reset, which makes the server ready again
+        volatile CompletableFuture<OpenBaoStore> ready = new CompletableFuture<>();
         final CompletableFuture<String> unavailable = new CompletableFuture<>();
         volatile String lastReason = "none";
 
@@ -130,7 +137,7 @@ class EmbeddedServerTest {
                 new EmbeddedServer.Environment(folder.resolve("openbao"), scheduler,
                         (uri, target) -> fail("no download"), "test", null),
                 storage, OpenBaoSettings.embedded(config), Objects.requireNonNull(System.getenv("OPENBAO_TEST_BAO")),
-                http, Clock.systemUTC(), recorder);
+                false, http, Clock.systemUTC(), recorder);
         server = started;
         started.start();
         return recorder;
@@ -170,6 +177,93 @@ class EmbeddedServerTest {
         assertEquals("hunter2", new String(unsealed.get(name).orElseThrow()));
         assertEquals("pin", new String(unsealed.decrypt(ciphertext, "hue:bridge:1/password")));
         assertFalse(second.unavailable.isDone());
+    }
+
+    private ContentResponse post(String path, @Nullable String token, String json) throws Exception {
+        return http.newRequest("http://127.0.0.1:" + port + "/v1/" + path).method("POST").headers(headers -> {
+            if (token != null) {
+                headers.put("X-Vault-Token", token);
+            }
+        }).body(new StringRequestContent("application/json", json)).timeout(10, TimeUnit.SECONDS).send();
+    }
+
+    private static JsonObject auth(ContentResponse response) {
+        assertEquals(200, response.getStatus(), response.getContentAsString());
+        return JsonParser.parseString(response.getContentAsString()).getAsJsonObject().getAsJsonObject("auth");
+    }
+
+    @Test
+    void peopleLogInWithThePeoplePolicyAndOpenHabCannotGrantMore() throws Exception {
+        MemoryStorage storage = new MemoryStorage(true);
+        OpenBaoStore store = start(storage).awaitReady();
+
+        store.setUserPassword("alice", "correct-horse".toCharArray());
+
+        JsonObject alice = auth(post("auth/userpass/login/alice", null, "{\"password\":\"correct-horse\"}"));
+        assertTrue(alice.get("policies").toString().contains(EmbeddedOpenBao.PEOPLE_POLICY), alice.toString());
+        assertFalse(alice.get("policies").toString().contains("\"" + EmbeddedOpenBao.POLICY + "\""), alice.toString());
+        ContentResponse decrypt = post("transit/decrypt/openhab", alice.get("client_token").getAsString(),
+                "{\"ciphertext\":\"vault:v1:AAAA\",\"context\":\"eA==\"}");
+        assertEquals(403, decrypt.getStatus(), "people cannot decrypt");
+
+        // openHAB's own login may create people, but only with the people policy
+        JsonObject state = JsonParser
+                .parseString(new String(EmbeddedKey.load(storage)
+                        .readFile(folder.resolve("openbao").resolve(EmbeddedOpenBao.STATE_FILE),
+                                EmbeddedOpenBao.STATE_PURPOSE)
+                        .orElseThrow(), StandardCharsets.UTF_8))
+                .getAsJsonObject();
+        JsonObject openhab = auth(post("auth/approle/login", null, "{\"role_id\":\"" + state.get("roleId").getAsString()
+                + "\",\"secret_id\":\"" + state.get("secretId").getAsString() + "\"}"));
+        ContentResponse escalation = post("auth/userpass/users/mallory", openhab.get("client_token").getAsString(),
+                "{\"password\":\"x\",\"token_policies\":[\"" + EmbeddedOpenBao.POLICY + "\"]}");
+        assertEquals(403, escalation.getStatus(), escalation.getContentAsString());
+        ContentResponse added = post("auth/userpass/users/mallory", openhab.get("client_token").getAsString(),
+                "{\"password\":\"x\",\"token_policies\":[\"" + EmbeddedOpenBao.PEOPLE_POLICY + "\",\""
+                        + EmbeddedOpenBao.POLICY + "\"]}");
+        assertEquals(403, added.getStatus(), added.getContentAsString());
+
+        Path audit = folder.resolve("openbao").resolve(EmbeddedOpenBao.AUDIT_FILE);
+        assertTrue(Files.size(audit) > 0);
+        assertFalse(Files.readString(audit).contains("correct-horse"));
+    }
+
+    @Test
+    void resetDeletesEverySecretAndReplacesTheKey() throws Exception {
+        MemoryStorage storage = new MemoryStorage(true);
+        Recorder recorder = start(storage);
+        OpenBaoStore store = recorder.awaitReady();
+        SecretName name = SecretName.parse("test/router#password");
+        store.put(name, "hunter2".toCharArray());
+        byte[] oldKey = Objects.requireNonNull(storage.values.get(EmbeddedKey.STORAGE_NAME)).clone();
+        EmbeddedServer running = Objects.requireNonNull(server);
+        assertTrue(running.takeRecoveryKey().isPresent());
+
+        recorder.ready = new CompletableFuture<>();
+        running.reset();
+        OpenBaoStore empty = recorder.awaitReady();
+
+        assertTrue(empty.get(name).isEmpty());
+        assertFalse(Arrays.equals(oldKey, storage.values.get(EmbeddedKey.STORAGE_NAME)));
+        assertTrue(running.takeRecoveryKey().isPresent(), "the new server has a new recovery key");
+        empty.put(name, "correct-horse".toCharArray());
+        assertEquals("correct-horse", new String(empty.get(name).orElseThrow()));
+    }
+
+    @Test
+    void resetKeepsTheKeyThatRootSealed() throws Exception {
+        MemoryStorage writable = new MemoryStorage(true);
+        EmbeddedKey.load(writable).clear();
+        MemoryStorage readOnly = new MemoryStorage(false);
+        readOnly.values.putAll(writable.values);
+        Recorder recorder = start(readOnly);
+        recorder.awaitReady();
+
+        recorder.ready = new CompletableFuture<>();
+        Objects.requireNonNull(server).reset();
+        recorder.awaitReady();
+
+        assertArrayEquals(writable.values.get(EmbeddedKey.STORAGE_NAME), readOnly.values.get(EmbeddedKey.STORAGE_NAME));
     }
 
     @Test

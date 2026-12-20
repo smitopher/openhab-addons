@@ -139,6 +139,7 @@ class OpenBaoProviderTest {
 
     private Map<String, Object> properties() {
         Map<String, Object> properties = new HashMap<>();
+        properties.put("mode", "external");
         properties.put("url", server.uri().toString());
         properties.put("roleId", FakeOpenBao.ROLE_ID);
         return properties;
@@ -227,13 +228,18 @@ class OpenBaoProviderTest {
     }
 
     @Test
-    void explicitExternalModeIsTheDefault() throws Exception {
+    void externalModeHasNoRecoveryKeyResetOrUsers() throws Exception {
         storeSecretId(FakeOpenBao.SECRET_ID);
-        Map<String, Object> properties = properties();
-        properties.put("mode", "external");
-        OpenBaoProvider provider = provider(properties);
+        OpenBaoProvider provider = provider(properties());
         assertEquals("s3cret", new String(provider.get("router").orElseThrow()));
         assertThrows(EmbeddedException.class, provider::takeRecoveryKey);
+        assertThrows(EmbeddedException.class, provider::reset);
+        assertThrows(EmbeddedException.class, () -> provider.setUserPassword("alice", "x".toCharArray()));
+    }
+
+    @Test
+    void embeddedModeIsTheDefault() {
+        assertTrue(reason(provider(new HashMap<>())).contains("Embedded mode is not available"));
     }
 
     @Test

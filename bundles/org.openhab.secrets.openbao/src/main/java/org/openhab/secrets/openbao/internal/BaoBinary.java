@@ -25,6 +25,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Map;
@@ -67,6 +68,7 @@ class BaoBinary {
     private static final String DOWNLOAD_BASE = "https://github.com/openbao/openbao/releases/download/v" + VERSION
             + "/";
     private static final String HASH_PURPOSE = "hash of the bao program";
+    private static final String HASH_FILE = "bao.sha256.sealed";
     private static final int TAR_BLOCK = 512;
 
     /**
@@ -90,6 +92,36 @@ class BaoBinary {
      * @param platform the platform, for example <code>linux_arm64</code>, as {@link #platform(String, String)} gives
      *            it
      */
+    /**
+     * Seals the recorded hash of the downloaded program again with a new key, after a reset replaced the key of
+     * embedded mode. A hash that the old key cannot open is deleted, so the add-on downloads the program again.
+     *
+     * @param directory the folder of the downloaded programs, as for the constructor
+     */
+    static void reseal(Path directory, EmbeddedKey oldKey, EmbeddedKey newKey) throws IOException {
+        Path hashFile = directory.resolve(VERSION).resolve(HASH_FILE);
+        if (!Files.exists(hashFile)) {
+            return;
+        }
+        Optional<byte[]> hash;
+        try {
+            hash = oldKey.readFile(hashFile, HASH_PURPOSE);
+        } catch (EmbeddedException e) {
+            Files.delete(hashFile);
+            return;
+        }
+        if (hash.isEmpty()) {
+            return;
+        }
+        try {
+            newKey.writeFile(hashFile, HASH_PURPOSE, hash.get());
+        } catch (EmbeddedException e) {
+            Files.delete(hashFile);
+        } finally {
+            Arrays.fill(hash.get(), (byte) 0);
+        }
+    }
+
     BaoBinary(Path directory, Downloader downloader, String platform) {
         this(directory, downloader, platform, ARCHIVE_SHA256);
     }
@@ -138,7 +170,7 @@ class BaoBinary {
                     + "'. Install bao, and enter its path in the setting 'baoPath'.");
         }
         Path program = directory.resolve(VERSION).resolve(executableName());
-        Path hashFile = directory.resolve(VERSION).resolve("bao.sha256.sealed");
+        Path hashFile = directory.resolve(VERSION).resolve(HASH_FILE);
         Optional<byte[]> recorded;
         try {
             recorded = key.readFile(hashFile, HASH_PURPOSE);
