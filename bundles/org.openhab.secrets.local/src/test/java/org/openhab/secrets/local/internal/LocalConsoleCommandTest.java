@@ -235,6 +235,45 @@ class LocalConsoleCommandTest {
     }
 
     @Test
+    void resetMakesANewKeyOnlyWithTheConfirmationWord() throws Exception {
+        LocalKey old = store.loadOrCreate();
+        store.setRecoveryShown(old);
+
+        assertTrue(run("reset", "yes").output().contains("Nothing was changed"));
+        assertEquals(old.id(), store.load().orElseThrow().id());
+        verifyNoInteractions(componentContext);
+
+        String output = run("reset", "RESET").output();
+        LocalKey key = store.load().orElseThrow();
+        assertNotEquals(old.id(), key.id());
+        assertTrue(output.contains(key.id()));
+        assertTrue(output.contains("until it restarts"));
+        assertFalse(output.contains(key.toRecoveryKey()));
+        // the new key has its own recovery key, which nobody saw yet
+        assertTrue(run("recovery").output().contains(key.toRecoveryKey()));
+        verify(componentContext).enableComponent(LocalEncryptionProvider.COMPONENT_NAME);
+    }
+
+    @Test
+    void resetReplacesAKeyThatCannotBeOpened() throws Exception {
+        storage.values.put(LocalKeyStore.KEY_NAME, LocalKey.random().toBytes());
+        storage.broken = true;
+        assertTrue(run("reset", "no").output().contains("cannot open"));
+        assertEquals(0, storage.stores);
+        run("reset", "RESET");
+        assertEquals(1, storage.stores);
+        assertTrue(store.load().isPresent());
+    }
+
+    @Test
+    void resetDoesNothingWithoutAKeyOrWithAReadOnlyBackend() {
+        assertTrue(run("reset").output().contains("no key yet"));
+        storage.writable = false;
+        assertTrue(run("reset").output().contains("administrator"));
+        assertEquals(0, storage.stores);
+    }
+
+    @Test
     void saysThatAConsoleCannotReadInput() {
         ScriptedConsole console = new ScriptedConsole() {
             @Override

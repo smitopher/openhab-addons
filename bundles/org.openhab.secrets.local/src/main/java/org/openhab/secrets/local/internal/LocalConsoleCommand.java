@@ -48,7 +48,9 @@ public class LocalConsoleCommand extends AbstractConsoleCommandExtension {
     static final String ENCRYPT = "encrypt";
     static final String RECOVERY = "recovery";
     static final String RESTORE = "restore";
+    static final String RESET = "reset";
     static final String REPLACE_WORD = "REPLACE";
+    static final String RESET_WORD = "RESET";
 
     private static final Character MASK = '*';
     private static final String NO_STORAGE = "This host has no storage for the key. Open the settings \"Secrets Platform"
@@ -75,14 +77,15 @@ public class LocalConsoleCommand extends AbstractConsoleCommandExtension {
                 ENCRYPT + " <UID> <parameter>",
                 "asks for a value and prints an ${ENCRYPTED:} value for this parameter of this Thing or channel"),
                 buildCommandUsage(RECOVERY, "shows the recovery key once"),
-                buildCommandUsage(RESTORE, "asks for a recovery key and uses it on this host"));
+                buildCommandUsage(RESTORE, "asks for a recovery key and uses it on this host"),
+                buildCommandUsage(RESET, "makes a new key, when the recovery key is lost"));
     }
 
     @Override
     public void execute(String[] args, Console console) {
         String subcommand = args.length > 0 ? args[0] : "";
         int expected = ENCRYPT.equals(subcommand) ? 3 : 1;
-        if (args.length != expected || !List.of(STATUS, ENCRYPT, RECOVERY, RESTORE).contains(subcommand)) {
+        if (args.length != expected || !List.of(STATUS, ENCRYPT, RECOVERY, RESTORE, RESET).contains(subcommand)) {
             printUsage(console);
             return;
         }
@@ -96,7 +99,8 @@ public class LocalConsoleCommand extends AbstractConsoleCommandExtension {
                 case STATUS -> status(store, console);
                 case ENCRYPT -> encrypt(args[1], args[2], console);
                 case RECOVERY -> recovery(store, console);
-                default -> restore(store, console);
+                case RESTORE -> restore(store, console);
+                default -> reset(store, console);
             }
         } catch (UnsupportedOperationException e) {
             console.println("This console cannot read hidden input. Use the Karaf console.");
@@ -194,9 +198,42 @@ public class LocalConsoleCommand extends AbstractConsoleCommandExtension {
         }
         store.store(restored);
         store.setRecoveryShown(restored);
-        // a new registration makes core resolve the waiting references at once
+        restartProvider();
+        console.println("Restored the key " + restored.id() + ". Things with its encrypted values start now.");
+    }
+
+    private void reset(LocalKeyStore store, Console console) throws PlatformKeyException, IOException {
+        if (!store.isWritable()) {
+            console.println("openHAB cannot write to the backend '" + store.backendId()
+                    + "'. An administrator must seal a new key, see the README of the add-on.");
+            return;
+        }
+        try {
+            if (store.load().isEmpty()) {
+                console.println("This host has no key yet. The first 'openhab:local " + ENCRYPT + "' creates it.");
+                return;
+            }
+        } catch (PlatformKeyException e) {
+            console.println("This host cannot open its key: " + e.getMessage());
+        }
+        console.println("A reset replaces the key of this host. It cannot be undone. Every existing"
+                + " ${ENCRYPTED:local/...} value stops working, and you must encrypt each of them again. Only the"
+                + " recovery key of the old key can make the old values work again.");
+        if (!RESET_WORD.equals(console.readLine("Type " + RESET_WORD + " to make a new key: ", null).trim())) {
+            console.println("Nothing was changed.");
+            return;
+        }
+        LocalKey key = LocalKey.random();
+        store.store(key);
+        restartProvider();
+        console.println("Made the new key " + key.id() + ". Run 'openhab:local " + RECOVERY
+                + "' and keep its recovery key offline. Then encrypt your values again now: a Thing that runs keeps its old"
+                + " value only until it restarts.");
+    }
+
+    // a new registration makes core resolve the references again at once
+    private void restartProvider() {
         componentContext.disableComponent(LocalEncryptionProvider.COMPONENT_NAME);
         componentContext.enableComponent(LocalEncryptionProvider.COMPONENT_NAME);
-        console.println("Restored the key " + restored.id() + ". Things with its encrypted values start now.");
     }
 }

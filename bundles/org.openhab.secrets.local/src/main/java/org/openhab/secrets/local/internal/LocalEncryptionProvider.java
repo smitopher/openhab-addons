@@ -84,9 +84,8 @@ public class LocalEncryptionProvider implements EncryptionProvider {
         if (key == null || !key.id().equals(keyId)) {
             // core reports only a reason in the status of the Thing, which does not say what to do
             if (reportedKeyIds.add(keyId)) {
-                logger.warn(
-                        "The configuration has values that need the key {} for local encryption, but this host has"
-                                + " {}. Run 'openhab:local restore' in the console with the recovery key of {}.",
+                logger.warn("The configuration has values that need the key {} for local encryption, but this host has"
+                        + " {}. Run 'openhab:local restore' in the console with the recovery key of {}, or encrypt the values again.",
                         keyId, key == null ? "no key" : "the key " + key.id(), keyId);
             }
             if (key == null) {

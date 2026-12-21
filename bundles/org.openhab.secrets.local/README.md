@@ -56,6 +56,20 @@ On a new host, run `openhab:local restore` before you encrypt a value there, and
 Things with encrypted values then start.
 If the host already has another key, the command asks for a confirmation, because values of the other key do not work after that.
 
+## Lost Recovery Key
+
+The key itself still works on this host, so your Things continue to work.
+To get a recovery key again, make a new key:
+
+1. Run `openhab:local reset` and type `RESET`.
+   Every existing `${ENCRYPTED:local/…}` value then becomes useless, and you cannot undo this.
+1. Run `openhab:local recovery` and keep the new recovery key offline.
+1. Encrypt each value again and replace it in the configuration.
+   Do this at once: a Thing that runs stays online with its old value, but it fails when it or openHAB restarts.
+
+`openhab:local reset` also helps when the host cannot open its key, for example after someone cleared the TPM.
+If you still have the recovery key, use `openhab:local restore` instead, because it keeps the values.
+
 ## Read-Only Backend (`systemd-creds`)
 
 On Linux with a TPM, openHAB uses `systemd-creds` and cannot store the key itself, so root creates the key once:
@@ -75,6 +89,7 @@ LoadCredentialEncrypted=org.openhab.secrets.local:/etc/credstore.openhab/org.ope
 ```
 
 Then run `openhab:local recovery` as on other hosts.
+To make a new key later, run the `systemd-creds` command again and restart openHAB, because `openhab:local reset` cannot write the key there.
 
 To restore a recovery key on such a host, seal it in place of the random key.
 This command asks for the recovery key and does not show it:
