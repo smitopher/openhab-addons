@@ -294,7 +294,7 @@ Then replace the value in the configuration.
 
 ## Manage Secrets in the OpenBao Web UI
 
-This applies to external mode. The embedded server has no web UI.
+In embedded mode, enable the web UI and add a user as [The Web UI](#the-web-ui) describes.
 
 openHAB keeps its secrets under `secret/openhab/` with the default settings.
 openHAB shows no secret values.
@@ -307,4 +307,4 @@ To see a value, sign in to the web UI of OpenBao as a person, with your own poli
 - openHAB reads a secret when a Thing is initialized. A changed secret reaches the Thing when the Thing is initialized again.
 - The add-on supports only the KV version 2 and Transit engines.
 - Embedded mode cannot yet restore its data on other hardware with the recovery key.
-- Embedded mode runs one OpenBao server for openHAB. It has no web UI, and no person can sign in to it.
+- Embedded mode runs one OpenBao server for openHAB. A person signs in with a password only, because embedded mode has no MFA yet.
