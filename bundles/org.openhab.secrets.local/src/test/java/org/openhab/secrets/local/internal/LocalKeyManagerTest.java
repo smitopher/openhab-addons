@@ -17,7 +17,6 @@ import static org.mockito.Mockito.*;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,19 +54,19 @@ class LocalKeyManagerTest {
 
     @Test
     void reportsTheStateWithoutCreatingAKey() throws Exception {
-        assertEquals(new EncryptionKeyState(null, false, true, null, null, false), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(null, false, true, null, null, false, false), manager.getKeyState());
         assertEquals(0, storage.stores);
 
         LocalKey key = store.loadOrCreate();
-        assertEquals(new EncryptionKeyState(key.id(), false, true, null, null, false), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(key.id(), false, true, null, null, false, false), manager.getKeyState());
         manager.takeRecoveryKey();
-        assertEquals(new EncryptionKeyState(key.id(), true, true, null, null, false), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(key.id(), true, true, null, null, false, false), manager.getKeyState());
     }
 
     @Test
     void reportsAKeyThatCannotBeOpenedAsAProblem() {
         storage.broken = true;
-        assertEquals(new EncryptionKeyState(null, false, true, "the TPM does not open it", null, false),
+        assertEquals(new EncryptionKeyState(null, false, true, "the TPM does not open it", null, false, false),
                 manager.getKeyState());
         assertReason(Reason.UNAVAILABLE, manager::takeRecoveryKey);
     }
@@ -99,7 +98,7 @@ class LocalKeyManagerTest {
         verifyNoInteractions(componentContext);
 
         manager.restoreKey(recoveryKey, true);
-        assertEquals(new EncryptionKeyState(key.id(), true, true, null, null, false), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(key.id(), true, true, null, null, false, false), manager.getKeyState());
         verify(componentContext).enableComponent(LocalEncryptionProvider.COMPONENT_NAME);
     }
 
@@ -145,7 +144,7 @@ class LocalKeyManagerTest {
         storage.backendId = "cng";
         store = new LocalKeyStore(storage, folder);
         manager = new LocalKeyManager(store, componentContext);
-        assertEquals(new EncryptionKeyState(key.id(), false, true, null, null, true), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(key.id(), false, true, null, null, true, false), manager.getKeyState());
 
         manager.resetKey();
         assertFalse(manager.getKeyState().exposed());
@@ -159,6 +158,7 @@ class LocalKeyManagerTest {
         storage.backendId = "systemd-creds";
         String command = String.valueOf(manager.getKeyState().setupCommand());
         assertTrue(command.contains("--name=" + LocalKeyStore.KEY_NAME + " - "));
+        assertTrue(command.contains(".service.d/secrets-local.conf"), command);
         assertTrue(command.contains("'[Service]\\nLoadCredentialEncrypted="), command);
 
         storage.values.put(LocalKeyStore.KEY_NAME, LocalKey.random().toBytes());
@@ -166,18 +166,24 @@ class LocalKeyManagerTest {
     }
 
     @Test
-    void namesTheServiceThatRunsThisOpenHab() {
-        String command = LocalKeyManager.setupCommand("0::/system.slice/openhab-test.service\n");
-        assertTrue(command.contains("/etc/systemd/system/openhab-test.service.d/"), command);
-        assertTrue(command.endsWith("sudo systemctl restart openhab-test\n"), command);
-        assertFalse(command.contains("openhab.service"), command);
-        assertTrue(command.contains("sudo test -e /etc/credstore.openhab/" + LocalKeyStore.KEY_NAME + " || head "),
-                command);
+    void createsAKeyOnlyOnce() throws Exception {
+        manager.createKey();
+        EncryptionKeyState state = manager.getKeyState();
+        assertNotNull(state.keyId());
+        assertFalse(state.recoveryKeyShown());
 
-        // no service, or a name that is not safe in a command
-        for (String controlGroup : List.of("", "0::/user.slice/session-3.scope\n",
-                "0::/system.slice/a$(id).service\n")) {
-            assertTrue(LocalKeyManager.setupCommand(controlGroup).endsWith("sudo systemctl restart openhab\n"));
-        }
+        assertReason(Reason.OTHER_KEY_EXISTS, manager::createKey);
+        assertEquals(state, manager.getKeyState());
+        assertEquals(1, storage.stores);
+    }
+
+    @Test
+    void doesNotCreateAKeyOverOneThatItCannotOpenOrOnAReadOnlyBackend() {
+        storage.broken = true;
+        assertReason(Reason.UNAVAILABLE, manager::createKey);
+        storage.broken = false;
+        storage.writable = false;
+        assertReason(Reason.READ_ONLY, manager::createKey);
+        assertEquals(0, storage.stores);
     }
 }

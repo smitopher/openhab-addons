@@ -13,11 +13,7 @@
 package org.openhab.secrets.local.internal;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -42,27 +38,7 @@ import org.slf4j.LoggerFactory;
 @Component(service = { EncryptionKeyManager.class, LocalKeyManager.class })
 public class LocalKeyManager implements EncryptionKeyManager {
 
-    private static final String SYSTEMD_BACKEND = "systemd-creds";
-    /**
-     * The control group of a service ends with the name of its unit, for example
-     * {@code 0::/system.slice/openhab.service}.
-     */
-    private static final Pattern SERVICE = Pattern.compile("/([A-Za-z0-9_.@-]+)\\.service$", Pattern.MULTILINE);
-    private static final Path CONTROL_GROUP = Path.of("/proc/self/cgroup");
-    private static final String DEFAULT_SERVICE = "openhab";
-    /**
-     * The arguments are the name of the key and the name of the service. Every openHAB on a host reads its key from the
-     * same folder, so
-     * the commands keep a key that is there already.
-     */
-    private static final String SETUP_COMMAND = """
-            sudo mkdir -p /etc/credstore.openhab /etc/systemd/system/%2$s.service.d
-            sudo test -e /etc/credstore.openhab/%1$s || head -c 32 /dev/urandom | sudo systemd-creds encrypt --with-key=tpm2 --name=%1$s - /etc/credstore.openhab/%1$s
-            printf '[Service]\\nLoadCredentialEncrypted=%1$s:/etc/credstore.openhab/%1$s\\n' | sudo tee /etc/systemd/system/%2$s.service.d/secrets-local.conf
-            sudo systemctl daemon-reload
-            sudo systemctl restart %2$s
-            """;
-
+    private static final String DROP_IN = "secrets-local";
     static final String UNKNOWN_KEY = "that this host cannot open";
 
     private final Logger logger = LoggerFactory.getLogger(LocalKeyManager.class);
@@ -90,10 +66,25 @@ public class LocalKeyManager implements EncryptionKeyManager {
             Optional<LocalKey> key = keyStore.load();
             return new EncryptionKeyState(key.map(LocalKey::id).orElse(null),
                     key.isPresent() && keyStore.isRecoveryShown(key.get()), keyStore.isWritable(), null,
-                    key.isPresent() ? null : setupCommand(), key.isPresent() && keyStore.isExposed(key.get()));
+                    key.isPresent() ? null : keyStore.setupCommands(DROP_IN),
+                    key.isPresent() && keyStore.isExposed(key.get()), false);
         } catch (PlatformKeyException e) {
             return new EncryptionKeyState(null, false, keyStore.isWritable(), String.valueOf(e.getMessage()), null,
-                    false);
+                    false, false);
+        }
+    }
+
+    @Override
+    public synchronized void createKey() throws EncryptionKeyException {
+        checkWritable("An administrator must seal a key, see the README of the add-on.");
+        boolean created;
+        try {
+            created = keyStore.create();
+        } catch (PlatformKeyException e) {
+            throw new EncryptionKeyException(Reason.UNAVAILABLE, String.valueOf(e.getMessage()), e);
+        }
+        if (!created) {
+            throw new EncryptionKeyException(Reason.OTHER_KEY_EXISTS, "This host already has a key.");
         }
     }
 
@@ -154,29 +145,6 @@ public class LocalKeyManager implements EncryptionKeyManager {
             return keyStore.load().map(LocalKey::id).orElse(null);
         } catch (PlatformKeyException e) {
             return UNKNOWN_KEY;
-        }
-    }
-
-    private @Nullable String setupCommand() {
-        return !keyStore.isWritable() && SYSTEMD_BACKEND.equals(keyStore.backendId()) ? setupCommand(readControlGroup())
-                : null;
-    }
-
-    /**
-     * Returns the commands for the service that runs this openHAB, because a host can run a second openHAB as another
-     * service.
-     */
-    static String setupCommand(String controlGroup) {
-        Matcher matcher = SERVICE.matcher(controlGroup);
-        return SETUP_COMMAND.formatted(LocalKeyStore.KEY_NAME, matcher.find() ? matcher.group(1) : DEFAULT_SERVICE);
-    }
-
-    private String readControlGroup() {
-        try {
-            return Files.readString(CONTROL_GROUP);
-        } catch (IOException e) {
-            logger.debug("Cannot read the name of the service from {}", CONTROL_GROUP, e);
-            return "";
         }
     }
 

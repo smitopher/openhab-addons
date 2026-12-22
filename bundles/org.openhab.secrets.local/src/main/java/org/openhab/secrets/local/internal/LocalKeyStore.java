@@ -23,6 +23,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.OpenHAB;
 import org.openhab.core.secrets.PlatformKeyException;
 import org.openhab.core.secrets.PlatformSecureStorage;
+import org.openhab.core.secrets.SystemdCredentialSetup;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -94,6 +95,28 @@ public class LocalKeyStore {
             recordExposure(key);
         }
         return Optional.of(key);
+    }
+
+    /**
+     * @return the commands with which root creates the key, or <code>null</code> if openHAB can create it
+     */
+    @Nullable
+    String setupCommands(String dropInName) {
+        return SystemdCredentialSetup.getCommands(storage, KEY_NAME, dropInName);
+    }
+
+    /**
+     * Creates the key if this host has none.
+     *
+     * @return <code>false</code> if this host has a key already
+     * @throws PlatformKeyException if a key exists but cannot be opened, or if the new key cannot be stored
+     */
+    synchronized boolean create() throws PlatformKeyException {
+        if (load().isPresent()) {
+            return false;
+        }
+        loadOrCreate();
+        return true;
     }
 
     synchronized LocalKey loadOrCreate() throws PlatformKeyException {
