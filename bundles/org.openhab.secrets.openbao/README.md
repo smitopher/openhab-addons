@@ -49,7 +49,9 @@ The add-on does everything that [Configure OpenBao](#configure-openbao) and [Enr
 openHAB keeps the unseal key and the AppRole credentials in `userdata/openbao/state.sealed`.
 A key in the platform secure storage encrypts that file, so the file is useless on other hardware, in a backup too.
 With a writable backend (`pkcs11`, `cng` or `secure-enclave`), the add-on creates that key on the first start.
-With `systemd-creds`, which is read-only, root seals the key once before the first start:
+With `systemd-creds`, which is read-only, root seals the key once.
+The Main UI shows the commands for your host under Settings → Secrets.
+They do the same as these steps:
 
 ```shell
 sudo mkdir -p /etc/credstore.openhab
@@ -71,14 +73,15 @@ Choose another `port` in the settings then.
 ### The Recovery Key
 
 On the first start, openHAB keeps a copy of the unseal key as the recovery key.
-Show it once in the [console](https://www.openhab.org/docs/administration/console.html), and keep it offline, for example on paper:
+Show it once in the Main UI under Settings → Secrets, and keep it offline, for example on paper or in a password manager.
+The [console](https://www.openhab.org/docs/administration/console.html) shows it too:
 
 ```shell
 openhab:openbao recovery
 ```
 
-The command deletes openHAB's copy, so it shows the key only once.
-Until you run it, openHAB logs a warning at every start.
+Both delete openHAB's copy, so you see the key only once.
+Until then, openHAB logs a warning at every start.
 The recovery key opens the OpenBao data when the hardware that seals the key of embedded mode is lost.
 A restore on other hardware with the recovery key is not available yet.
 

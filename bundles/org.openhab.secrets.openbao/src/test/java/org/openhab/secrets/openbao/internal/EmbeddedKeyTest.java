@@ -122,9 +122,8 @@ class EmbeddedKeyTest {
     void readOnlyStorageWithoutKeyExplainsTheRootStep() {
         EmbeddedException e = assertThrows(EmbeddedException.class, () -> EmbeddedKey.load(new MemoryStorage(false)));
         String message = String.valueOf(e.getMessage());
-        assertTrue(message.contains("systemd-creds encrypt --with-key=tpm2 --name=" + EmbeddedKey.STORAGE_NAME),
-                message);
-        assertTrue(message.contains("LoadCredentialEncrypted=" + EmbeddedKey.STORAGE_NAME), message);
+        assertTrue(message.contains(EmbeddedKey.STORAGE_NAME), message);
+        assertTrue(message.contains("Settings, Secrets"), message);
     }
 
     @Test

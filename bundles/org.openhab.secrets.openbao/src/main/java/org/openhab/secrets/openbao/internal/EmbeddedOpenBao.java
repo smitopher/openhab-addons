@@ -198,8 +198,8 @@ class EmbeddedOpenBao {
         save(key, stateFile, state);
         key.writeFile(directory.resolve(RECOVERY_FILE), RECOVERY_PURPOSE,
                 required(state.unsealKey, "unseal key").getBytes(StandardCharsets.UTF_8));
-        logger.info("Initialized the embedded OpenBao server. Show its recovery key once with "
-                + "'openhab:openbao recovery' in the console, and keep it offline.");
+        logger.info("Initialized the embedded OpenBao server. Show its recovery key in the Main UI under "
+                + "Settings, Secrets, and keep it offline.");
         return state;
     }
 

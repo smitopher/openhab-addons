@@ -18,6 +18,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.io.console.extensions.ConsoleCommandExtension;
 import org.openhab.core.io.net.http.HttpClientFactory;
+import org.openhab.core.secrets.EncryptionKeyManager;
 import org.openhab.core.secrets.EncryptionProvider;
 import org.openhab.core.secrets.PlatformSecureStorage;
 import org.openhab.core.secrets.SecretProvider;
@@ -59,6 +60,7 @@ public class OpenBaoComponent {
     private final BundleContext bundleContext;
     private final OpenBaoProvider provider;
     private final ServiceRegistration<?> console;
+    private final @Nullable ServiceRegistration<?> keyManager;
 
     // guarded by this. The service registry is never called with the lock, because it calls other components.
     private @Nullable ServiceRegistration<?> registration;
@@ -76,12 +78,21 @@ public class OpenBaoComponent {
         this.bundleContext = bundleContext;
         this.provider = provider;
         ServiceRegistration<?> registered = null;
+        ServiceRegistration<?> registeredConsole = null;
         try {
             provider.setReadyListener(this::registerAgain);
             registered = bundleContext.registerService(SERVICES, provider, null);
-            console = bundleContext.registerService(ConsoleCommandExtension.class.getName(),
+            registeredConsole = bundleContext.registerService(ConsoleCommandExtension.class.getName(),
                     new OpenBaoConsoleCommand(provider), null);
+            console = registeredConsole;
+            keyManager = provider.isEmbedded()
+                    ? bundleContext.registerService(EncryptionKeyManager.class.getName(),
+                            new EmbeddedKeyManager(provider), null)
+                    : null;
         } catch (RuntimeException e) {
+            if (registeredConsole != null) {
+                unregister(registeredConsole);
+            }
             if (registered != null) {
                 unregister(registered);
             }
@@ -135,6 +146,10 @@ public class OpenBaoComponent {
             current = registration;
         }
         unregister(console);
+        ServiceRegistration<?> manager = keyManager;
+        if (manager != null) {
+            unregister(manager);
+        }
         if (current != null) {
             unregister(current);
         }

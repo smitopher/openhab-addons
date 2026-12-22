@@ -43,6 +43,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.openhab.core.secrets.EncryptionKeyState;
 import org.openhab.core.secrets.PlatformKeyException;
 import org.openhab.core.secrets.PlatformSecureStorage;
 import org.openhab.core.secrets.SecretProviderException;
@@ -240,6 +241,37 @@ class OpenBaoProviderTest {
     @Test
     void embeddedModeIsTheDefault() {
         assertTrue(reason(provider(new HashMap<>())).contains("Embedded mode is not available"));
+    }
+
+    @Test
+    void embeddedModeThatCannotStartReportsTheProblem() throws Exception {
+        OpenBaoProvider provider = provider(new HashMap<>());
+        assertTrue(provider.isEmbedded());
+        EncryptionKeyState state = provider.getKeyState();
+        assertTrue(String.valueOf(state.problem()).contains("Embedded mode is not available"), state.toString());
+        assertFalse(state.starting());
+        assertFalse(state.writable());
+        assertNull(state.setupCommand());
+
+        assertFalse(provider(properties()).isEmbedded());
+    }
+
+    @Test
+    void aKeyThatRootMustSealIsAStepAndNotAProblem() throws Exception {
+        when(storage.getBackendId()).thenReturn("systemd-creds");
+        when(storage.isWritable()).thenReturn(false);
+        OpenBaoProvider provider = provider(new HashMap<>());
+
+        EncryptionKeyState state = provider.getKeyState();
+        String commands = String.valueOf(state.setupCommand());
+        assertTrue(commands.contains("--name=" + EmbeddedKey.STORAGE_NAME + " - "), commands);
+        assertTrue(commands.contains(".service.d/secrets-openbao.conf"), commands);
+        assertNull(state.problem());
+
+        // with the key, the reason is something else
+        when(storage.load(EmbeddedKey.STORAGE_NAME)).thenReturn(Optional.of(new byte[EmbeddedKey.KEY_SIZE]));
+        assertNull(provider.getKeyState().setupCommand());
+        assertNotNull(provider.getKeyState().problem());
     }
 
     @Test

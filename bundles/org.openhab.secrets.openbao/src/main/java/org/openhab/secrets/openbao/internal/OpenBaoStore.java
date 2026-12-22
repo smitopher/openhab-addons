@@ -62,6 +62,10 @@ class OpenBaoStore {
         this.settings = settings;
     }
 
+    String roleId() {
+        return settings.roleId();
+    }
+
     /**
      * Reads a field of a secret.
      *

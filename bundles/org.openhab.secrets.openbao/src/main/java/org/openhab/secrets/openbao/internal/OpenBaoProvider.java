@@ -21,6 +21,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
@@ -31,6 +33,7 @@ import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Dictionary;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -53,12 +56,14 @@ import org.openhab.core.OpenHAB;
 import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.io.net.http.HttpClientFactory;
+import org.openhab.core.secrets.EncryptionKeyState;
 import org.openhab.core.secrets.EncryptionProvider;
 import org.openhab.core.secrets.PlatformKeyException;
 import org.openhab.core.secrets.PlatformSecureStorage;
 import org.openhab.core.secrets.SecretInfo;
 import org.openhab.core.secrets.SecretProvider;
 import org.openhab.core.secrets.SecretProviderException;
+import org.openhab.core.secrets.SystemdCredentialSetup;
 import org.osgi.service.cm.ConfigurationAdmin;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -94,6 +99,7 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     private final @Nullable HttpClient httpClient;
     private final @Nullable OpenBaoSettings settings;
     private final @Nullable EmbeddedServer embedded;
+    private final boolean embeddedMode;
 
     private volatile @Nullable Future<?> enrollment;
 
@@ -107,7 +113,13 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     private record Ready(OpenBaoStore store) implements State {
     }
 
-    private record Unavailable(String reason) implements State {
+    /**
+     * @param starting <code>true</code> if the state changes soon without help
+     */
+    private record Unavailable(String reason, boolean starting) implements State {
+        Unavailable(String reason) {
+            this(reason, false);
+        }
     }
 
     OpenBaoProvider(PlatformSecureStorage storage, HttpClientFactory httpClientFactory,
@@ -149,13 +161,14 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
         this.configurationAdmin = configurationAdmin;
 
         OpenBaoConfiguration config = new Configuration(properties).as(OpenBaoConfiguration.class);
+        embeddedMode = OpenBaoConfiguration.MODE_EMBEDDED.equals(config.mode.trim());
         OpenBaoSettings checked = null;
         HttpClient started = null;
         Runnable enrollTask = null;
         EmbeddedServer server = null;
         State initial;
         try {
-            if (OpenBaoConfiguration.MODE_EMBEDDED.equals(config.mode.trim())) {
+            if (embeddedMode) {
                 if (environment == null) {
                     throw new IllegalArgumentException("Embedded mode is not available here.");
                 }
@@ -166,9 +179,7 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
                 throw new IllegalArgumentException("The setting 'mode' must be 'external' or 'embedded'.");
             }
             // null in external mode
-            ServerIdentity identity = OpenBaoConfiguration.MODE_EMBEDDED.equals(config.mode.trim())
-                    ? ServerIdentity.create()
-                    : null;
+            ServerIdentity identity = embeddedMode ? ServerIdentity.create() : null;
             started = httpClients.create(
                     identity != null ? identity.clientSslContextFactory() : sslContextFactory(checked.caCertificate()));
             if (checked.isLoopback()) {
@@ -179,7 +190,7 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
             OpenBaoClient client = new OpenBaoClient(started, checked.serverUri(), checked.namespace());
             String wrappingToken = config.wrappingToken.trim();
             if (environment != null && identity != null) {
-                initial = new Unavailable("The embedded OpenBao server is starting");
+                initial = new Unavailable("The embedded OpenBao server is starting", true);
                 server = new EmbeddedServer(environment, storage, checked, config.baoPath, config.webUi, identity,
                         started, clock, new EmbeddedServer.Listener() {
                             @Override
@@ -190,6 +201,11 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
                             @Override
                             public void announceReady() {
                                 notifyReady();
+                            }
+
+                            @Override
+                            public void resetting() {
+                                setState(new Unavailable("The embedded OpenBao server is being reset.", true));
                             }
 
                             @Override
@@ -321,6 +337,54 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
         OpenBaoSettings current = settings;
         // the web UI of the embedded server listens only on 127.0.0.1, so a link from another computer would fail
         return current == null || embedded != null ? Optional.empty() : Optional.of(current.managementUri());
+    }
+
+    /**
+     * @return <code>true</code> if openHAB runs its own server, even if that server does not work now
+     */
+    boolean isEmbedded() {
+        return embeddedMode;
+    }
+
+    /**
+     * @return the state of the embedded server, for the user
+     */
+    EncryptionKeyState getKeyState() {
+        State current = state;
+        EmbeddedServer server = embedded;
+        if (current instanceof Ready ready && server != null) {
+            return new EncryptionKeyState(keyId(ready.store().roleId()), !server.hasRecoveryKey(), false, null, null,
+                    false, false);
+        }
+        if (current instanceof Unavailable unavailable && !unavailable.starting()) {
+            String commands = isKeyMissing()
+                    ? SystemdCredentialSetup.getCommands(storage, EmbeddedKey.STORAGE_NAME, "secrets-openbao")
+                    : null;
+            // a missing key is a step that remains, and not a fault
+            return new EncryptionKeyState(null, false, false, commands != null ? null : unavailable.reason(), commands,
+                    false, false);
+        }
+        return new EncryptionKeyState(null, false, false, null, null, false, true);
+    }
+
+    private boolean isKeyMissing() {
+        try {
+            Optional<byte[]> key = storage.load(EmbeddedKey.STORAGE_NAME);
+            key.ifPresent(bytes -> Arrays.fill(bytes, (byte) 0));
+            return key.isEmpty();
+        } catch (PlatformKeyException e) {
+            return false;
+        }
+    }
+
+    // a reset creates a new role, so its id tells two servers apart. The hash keeps the id itself out of the UI.
+    private static String keyId(String roleId) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(roleId.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash, 0, 4);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e); // every Java has SHA-256
+        }
     }
 
     /**

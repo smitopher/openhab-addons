@@ -57,6 +57,11 @@ class EmbeddedServer {
         void announceReady();
 
         void unavailable(String reason);
+
+        /**
+         * Called when a reset starts. The server becomes ready again, or reports why it cannot.
+         */
+        void resetting();
     }
 
     /**
@@ -165,6 +170,13 @@ class EmbeddedServer {
     }
 
     /**
+     * @return <code>true</code> if nobody took the recovery key yet
+     */
+    boolean hasRecoveryKey() {
+        return openBao.hasRecoveryKey();
+    }
+
+    /**
      * Deletes every secret: stops the server, deletes its data, and starts it again with an empty OpenBao. With a
      * writable platform secure storage, the key of embedded mode is replaced too. A read-only storage keeps the key
      * that
@@ -184,7 +196,7 @@ class EmbeddedServer {
             old = key;
             key = null;
         }
-        listener.unavailable("The embedded OpenBao server is being reset.");
+        listener.resetting();
         process.stop();
         runLock.lock();
         try {
@@ -292,9 +304,8 @@ class EmbeddedServer {
                         + " certificate in the browser: {}", settings.serverUri(), identity.fingerprint());
             }
             if (openBao.hasRecoveryKey()) {
-                logger.warn("The recovery key of the embedded OpenBao server was not shown yet. Run "
-                        + "'openhab:openbao recovery' in the console once, and keep the key offline. Without it, "
-                        + "the secrets are lost when this hardware fails.");
+                logger.warn("The recovery key of the embedded OpenBao server was not shown yet. Show it in "
+                        + "the Main UI under Settings, Secrets, and keep it offline. Without it, the secrets are lost when this hardware fails.");
             }
         } catch (EmbeddedException e) {
             // a setting or the data folder must change first, so the start is not repeated

@@ -34,6 +34,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openhab.core.io.console.extensions.ConsoleCommandExtension;
 import org.openhab.core.io.net.http.HttpClientFactory;
+import org.openhab.core.secrets.EncryptionKeyManager;
 import org.openhab.core.secrets.EncryptionProvider;
 import org.openhab.core.secrets.PlatformSecureStorage;
 import org.openhab.core.secrets.SecretProvider;
@@ -83,6 +84,44 @@ class OpenBaoComponentTest {
         verify(registration).unregister();
         verify(consoleRegistration).unregister();
         assertThrows(Exception.class, () -> ((SecretProvider) service.getValue()).get("router"));
+    }
+
+    @Test
+    void onlyTheEmbeddedServerHasAKeyManager() {
+        for (boolean embedded : new boolean[] { true, false }) {
+            BundleContext context = mock(BundleContext.class);
+            OpenBaoProvider provider = mock(OpenBaoProvider.class);
+            when(provider.isEmbedded()).thenReturn(embedded);
+            ServiceRegistration<?> keyManager = mock(ServiceRegistration.class);
+            doReturn(registration).when(context).registerService(any(String[].class), any(), any());
+            doReturn(consoleRegistration).when(context).registerService(eq(ConsoleCommandExtension.class.getName()),
+                    any(), any());
+            doReturn(keyManager).when(context).registerService(eq(EncryptionKeyManager.class.getName()),
+                    any(EmbeddedKeyManager.class), any());
+
+            new OpenBaoComponent(context, provider).deactivate();
+
+            verify(context, times(embedded ? 1 : 0)).registerService(eq(EncryptionKeyManager.class.getName()), any(),
+                    any());
+            verify(keyManager, times(embedded ? 1 : 0)).unregister();
+        }
+    }
+
+    @Test
+    void nothingStaysRegisteredWhenTheRegistrationFails() {
+        OpenBaoProvider provider = mock(OpenBaoProvider.class);
+        when(provider.isEmbedded()).thenReturn(true);
+        doReturn(registration).when(bundleContext).registerService(any(String[].class), any(), any());
+        doReturn(consoleRegistration).when(bundleContext).registerService(eq(ConsoleCommandExtension.class.getName()),
+                any(), any());
+        doThrow(new IllegalStateException("stopping")).when(bundleContext)
+                .registerService(eq(EncryptionKeyManager.class.getName()), any(), any());
+
+        assertThrows(IllegalStateException.class, () -> new OpenBaoComponent(bundleContext, provider));
+
+        verify(registration).unregister();
+        verify(consoleRegistration).unregister();
+        verify(provider).deactivate();
     }
 
     @Test

@@ -93,6 +93,11 @@ class EmbeddedServerTest {
             unavailable.complete(reason);
         }
 
+        @Override
+        public void resetting() {
+            lastReason = "resetting";
+        }
+
         // a server that stops is started again later, so a timeout names the last reason
         OpenBaoStore awaitReady() throws Exception {
             try {
@@ -178,8 +183,10 @@ class EmbeddedServerTest {
         }
 
         EmbeddedServer running = Objects.requireNonNull(server);
+        assertTrue(running.hasRecoveryKey());
         Optional<String> recovery = running.takeRecoveryKey();
         assertTrue(recovery.isPresent());
+        assertFalse(running.hasRecoveryKey());
         assertTrue(running.takeRecoveryKey().isEmpty(), "the recovery key is shown once");
 
         running.stop();

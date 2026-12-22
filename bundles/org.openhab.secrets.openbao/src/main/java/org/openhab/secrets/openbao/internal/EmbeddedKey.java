@@ -107,10 +107,8 @@ class EmbeddedKey {
         }
         if (!storage.isWritable()) {
             throw new EmbeddedException("The platform secure storage '" + storage.getBackendId()
-                    + "' is read-only, so root must seal the key of embedded mode once: run 'head -c " + KEY_SIZE
-                    + " /dev/urandom | systemd-creds encrypt --with-key=tpm2 --name=" + STORAGE_NAME
-                    + " - /etc/credstore.openhab/" + STORAGE_NAME + "', and add 'LoadCredentialEncrypted="
-                    + STORAGE_NAME + ":/etc/credstore.openhab/" + STORAGE_NAME + "' to openhab.service.");
+                    + "' is read-only, so root must seal the key of embedded mode, '" + STORAGE_NAME
+                    + "', once. The Main UI shows the commands under Settings, Secrets.");
         }
         byte[] bytes = new byte[KEY_SIZE];
         RANDOM.nextBytes(bytes);
