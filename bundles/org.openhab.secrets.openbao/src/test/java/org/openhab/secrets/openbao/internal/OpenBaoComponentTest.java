@@ -104,6 +104,11 @@ class OpenBaoComponentTest {
             verify(context, times(embedded ? 1 : 0)).registerService(eq(EncryptionKeyManager.class.getName()), any(),
                     any());
             verify(keyManager, times(embedded ? 1 : 0)).unregister();
+            if (embedded) {
+                InOrder order = inOrder(context);
+                order.verify(context).registerService(eq(EncryptionKeyManager.class.getName()), any(), any());
+                order.verify(context).registerService(any(String[].class), any(), any());
+            }
         }
     }
 
@@ -112,15 +117,16 @@ class OpenBaoComponentTest {
         OpenBaoProvider provider = mock(OpenBaoProvider.class);
         when(provider.isEmbedded()).thenReturn(true);
         doReturn(registration).when(bundleContext).registerService(any(String[].class), any(), any());
-        doReturn(consoleRegistration).when(bundleContext).registerService(eq(ConsoleCommandExtension.class.getName()),
-                any(), any());
+        ServiceRegistration<?> keyManager = mock(ServiceRegistration.class);
+        doReturn(keyManager).when(bundleContext).registerService(eq(EncryptionKeyManager.class.getName()), any(),
+                any());
         doThrow(new IllegalStateException("stopping")).when(bundleContext)
-                .registerService(eq(EncryptionKeyManager.class.getName()), any(), any());
+                .registerService(eq(ConsoleCommandExtension.class.getName()), any(), any());
 
         assertThrows(IllegalStateException.class, () -> new OpenBaoComponent(bundleContext, provider));
 
         verify(registration).unregister();
-        verify(consoleRegistration).unregister();
+        verify(keyManager).unregister();
         verify(provider).deactivate();
     }
 

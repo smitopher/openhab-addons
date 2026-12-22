@@ -12,6 +12,8 @@
  */
 package org.openhab.secrets.openbao.internal;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -77,28 +79,27 @@ public class OpenBaoComponent {
     OpenBaoComponent(BundleContext bundleContext, OpenBaoProvider provider) {
         this.bundleContext = bundleContext;
         this.provider = provider;
-        ServiceRegistration<?> registered = null;
-        ServiceRegistration<?> registeredConsole = null;
+        List<ServiceRegistration<?>> registrations = new ArrayList<>();
+        ServiceRegistration<?> manager = null;
+        ServiceRegistration<?> registered;
         try {
+            // before the provider, so that whoever sees the provider also sees whether it runs its own server
+            if (provider.isEmbedded()) {
+                manager = bundleContext.registerService(EncryptionKeyManager.class.getName(),
+                        new EmbeddedKeyManager(provider), null);
+                registrations.add(manager);
+            }
             provider.setReadyListener(this::registerAgain);
             registered = bundleContext.registerService(SERVICES, provider, null);
-            registeredConsole = bundleContext.registerService(ConsoleCommandExtension.class.getName(),
+            registrations.add(registered);
+            console = bundleContext.registerService(ConsoleCommandExtension.class.getName(),
                     new OpenBaoConsoleCommand(provider), null);
-            console = registeredConsole;
-            keyManager = provider.isEmbedded()
-                    ? bundleContext.registerService(EncryptionKeyManager.class.getName(),
-                            new EmbeddedKeyManager(provider), null)
-                    : null;
         } catch (RuntimeException e) {
-            if (registeredConsole != null) {
-                unregister(registeredConsole);
-            }
-            if (registered != null) {
-                unregister(registered);
-            }
+            registrations.forEach(OpenBaoComponent::unregister);
             provider.deactivate();
             throw e;
         }
+        keyManager = manager;
         boolean again;
         synchronized (this) {
             registration = registered;
