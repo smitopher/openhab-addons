@@ -62,7 +62,7 @@ public class OpenBaoComponent {
     private final BundleContext bundleContext;
     private final OpenBaoProvider provider;
     private final ServiceRegistration<?> console;
-    private final @Nullable ServiceRegistration<?> keyManager;
+    private final ServiceRegistration<?> keyManager;
 
     // guarded by this. The service registry is never called with the lock, because it calls other components.
     private @Nullable ServiceRegistration<?> registration;
@@ -80,15 +80,12 @@ public class OpenBaoComponent {
         this.bundleContext = bundleContext;
         this.provider = provider;
         List<ServiceRegistration<?>> registrations = new ArrayList<>();
-        ServiceRegistration<?> manager = null;
         ServiceRegistration<?> registered;
         try {
-            // before the provider, so that whoever sees the provider also sees whether it runs its own server
-            if (provider.isEmbedded()) {
-                manager = bundleContext.registerService(EncryptionKeyManager.class.getName(),
-                        new EmbeddedKeyManager(provider), null);
-                registrations.add(manager);
-            }
+            // before the provider, so that whoever sees the provider also sees its state
+            keyManager = bundleContext.registerService(EncryptionKeyManager.class.getName(),
+                    new OpenBaoKeyManager(provider), null);
+            registrations.add(keyManager);
             provider.setReadyListener(this::registerAgain);
             registered = bundleContext.registerService(SERVICES, provider, null);
             registrations.add(registered);
@@ -99,7 +96,6 @@ public class OpenBaoComponent {
             provider.deactivate();
             throw e;
         }
-        keyManager = manager;
         boolean again;
         synchronized (this) {
             registration = registered;
@@ -147,10 +143,7 @@ public class OpenBaoComponent {
             current = registration;
         }
         unregister(console);
-        ServiceRegistration<?> manager = keyManager;
-        if (manager != null) {
-            unregister(manager);
-        }
+        unregister(keyManager);
         if (current != null) {
             unregister(current);
         }

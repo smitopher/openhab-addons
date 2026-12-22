@@ -246,14 +246,28 @@ class OpenBaoProviderTest {
     @Test
     void embeddedModeThatCannotStartReportsTheProblem() throws Exception {
         OpenBaoProvider provider = provider(new HashMap<>());
-        assertTrue(provider.isEmbedded());
         EncryptionKeyState state = provider.getKeyState();
         assertTrue(String.valueOf(state.problem()).contains("Embedded mode is not available"), state.toString());
         assertFalse(state.starting());
         assertFalse(state.writable());
         assertNull(state.setupCommand());
+    }
 
-        assertFalse(provider(properties()).isEmbedded());
+    @Test
+    void reportsWhetherTheExternalServerCanBeUsed() throws Exception {
+        when(storage.getBackendId()).thenReturn("systemd-creds");
+        when(storage.isWritable()).thenReturn(false);
+        EncryptionKeyState notEnrolled = provider(properties()).getKeyState();
+        assertTrue(String.valueOf(notEnrolled.problem()).contains("not enrolled"), notEnrolled.toString());
+        assertNull(notEnrolled.keyId());
+        // the commands create a key for the embedded server, which does not run
+        assertNull(notEnrolled.setupCommand());
+
+        storeSecretId(FakeOpenBao.SECRET_ID);
+        EncryptionKeyState enrolled = provider(properties()).getKeyState();
+        assertNotNull(enrolled.keyId());
+        assertNull(enrolled.problem());
+        assertTrue(enrolled.recoveryKeyShown());
     }
 
     @Test

@@ -23,8 +23,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -58,6 +60,7 @@ import com.google.gson.JsonParser;
 class EmbeddedServerTest {
 
     private static final long START_SECONDS = 90;
+    private static final Set<Integer> USED_PORTS = new HashSet<>();
 
     private @TempDir @NonNullByDefault({}) Path folder;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
@@ -125,15 +128,19 @@ class EmbeddedServerTest {
         http.stop();
     }
 
-    // the server also uses the next port
-    private static int freePortPair() throws IOException {
+    // The server also uses the next port. The system often returns ports in a row, so tests that run in parallel must
+    // not
+    // get overlapping pairs.
+    private static synchronized int freePortPair() throws IOException {
         for (int attempt = 0; attempt < 20; attempt++) {
             int candidate;
             try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
                 candidate = socket.getLocalPort();
             }
-            if (candidate < 65534) {
+            if (candidate < 65534 && !USED_PORTS.contains(candidate) && !USED_PORTS.contains(candidate + 1)) {
                 try (ServerSocket next = new ServerSocket(candidate + 1, 1, InetAddress.getLoopbackAddress())) {
+                    USED_PORTS.add(candidate);
+                    USED_PORTS.add(candidate + 1);
                     return candidate;
                 } catch (IOException e) {
                     // taken, try another
@@ -194,7 +201,7 @@ class EmbeddedServerTest {
         OpenBaoStore unsealed = second.awaitReady();
         assertEquals("hunter2", new String(unsealed.get(name).orElseThrow()));
         assertEquals("pin", new String(unsealed.decrypt(ciphertext, "hue:bridge:1/password")));
-        assertFalse(second.unavailable.isDone());
+        assertFalse(second.unavailable.isDone(), second.lastReason);
     }
 
     private ContentResponse post(String path, @Nullable String token, String json) throws Exception {

@@ -26,15 +26,15 @@ import org.openhab.core.secrets.EncryptionKeyException.Reason;
 import org.openhab.core.secrets.EncryptionKeyState;
 
 /**
- * Tests {@link EmbeddedKeyManager}.
+ * Tests {@link OpenBaoKeyManager}.
  *
  * @author Christopher Smith - Initial contribution
  */
 @NonNullByDefault
-class EmbeddedKeyManagerTest {
+class OpenBaoKeyManagerTest {
 
     private final OpenBaoProvider provider = mock(OpenBaoProvider.class);
-    private final EmbeddedKeyManager manager = new EmbeddedKeyManager(provider);
+    private final OpenBaoKeyManager manager = new OpenBaoKeyManager(provider);
 
     private static void assertReason(Reason reason, Executable action) {
         assertEquals(reason, assertThrows(EncryptionKeyException.class, action).getReason());

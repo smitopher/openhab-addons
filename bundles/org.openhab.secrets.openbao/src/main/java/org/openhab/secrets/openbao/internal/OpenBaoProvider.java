@@ -220,7 +220,7 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
                         });
             } else if (!wrappingToken.isEmpty()) {
                 if (storage.isWritable()) {
-                    initial = new Unavailable("openHAB is enrolling with OpenBao");
+                    initial = new Unavailable("openHAB is enrolling with OpenBao", true);
                     OpenBaoSettings enrolled = checked;
                     enrollTask = () -> enroll(client, enrolled, clock, wrappingToken);
                 } else {
@@ -340,24 +340,18 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     }
 
     /**
-     * @return <code>true</code> if openHAB runs its own server, even if that server does not work now
-     */
-    boolean isEmbedded() {
-        return embeddedMode;
-    }
-
-    /**
-     * @return the state of the embedded server, for the user
+     * @return the state of the server, for the user. The recovery key of an external server is not known here, so it
+     *         counts as shown.
      */
     EncryptionKeyState getKeyState() {
         State current = state;
         EmbeddedServer server = embedded;
-        if (current instanceof Ready ready && server != null) {
-            return new EncryptionKeyState(keyId(ready.store().roleId()), !server.hasRecoveryKey(), false, null, null,
-                    false, false);
+        if (current instanceof Ready ready) {
+            return new EncryptionKeyState(keyId(ready.store().roleId()), server == null || !server.hasRecoveryKey(),
+                    false, null, null, false, false);
         }
         if (current instanceof Unavailable unavailable && !unavailable.starting()) {
-            String commands = isKeyMissing()
+            String commands = embeddedMode && isKeyMissing()
                     ? SystemdCredentialSetup.getCommands(storage, EmbeddedKey.STORAGE_NAME, "secrets-openbao")
                     : null;
             // a missing key is a step that remains, and not a fault

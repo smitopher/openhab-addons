@@ -22,18 +22,19 @@ import org.openhab.core.secrets.EncryptionKeyManager;
 import org.openhab.core.secrets.EncryptionKeyState;
 
 /**
- * Shows the state of the embedded OpenBao server in the Main UI, and returns its recovery key once. The server creates
- * its keys itself on the first start. A restore does not exist yet, and a reset deletes every secret, so it stays a
+ * Shows the state of the OpenBao server in the Main UI, and returns the recovery key of the embedded server once. The
+ * embedded server creates its keys itself on the first start. A restore does not exist yet, and a reset deletes every
+ * secret, so it stays a
  * console command.
  *
  * @author Christopher Smith - Initial contribution
  */
 @NonNullByDefault
-class EmbeddedKeyManager implements EncryptionKeyManager {
+class OpenBaoKeyManager implements EncryptionKeyManager {
 
     private final OpenBaoProvider provider;
 
-    EmbeddedKeyManager(OpenBaoProvider provider) {
+    OpenBaoKeyManager(OpenBaoProvider provider) {
         this.provider = provider;
     }
 

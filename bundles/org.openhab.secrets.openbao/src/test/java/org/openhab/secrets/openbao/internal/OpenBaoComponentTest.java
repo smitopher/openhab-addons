@@ -66,6 +66,8 @@ class OpenBaoComponentTest {
         doReturn(registration).when(bundleContext).registerService(any(String[].class), any(), any());
         doReturn(consoleRegistration).when(bundleContext).registerService(eq(ConsoleCommandExtension.class.getName()),
                 any(OpenBaoConsoleCommand.class), any());
+        doReturn(mock(ServiceRegistration.class)).when(bundleContext)
+                .registerService(eq(EncryptionKeyManager.class.getName()), any(OpenBaoKeyManager.class), any());
 
         OpenBaoComponent component = new OpenBaoComponent(bundleContext, storage, httpClientFactory, configurationAdmin,
                 Map.of("url", "http://127.0.0.1:1", "roleId", "role", "wrappingToken", "s.wrapping-token"));
@@ -87,35 +89,27 @@ class OpenBaoComponentTest {
     }
 
     @Test
-    void onlyTheEmbeddedServerHasAKeyManager() {
-        for (boolean embedded : new boolean[] { true, false }) {
-            BundleContext context = mock(BundleContext.class);
-            OpenBaoProvider provider = mock(OpenBaoProvider.class);
-            when(provider.isEmbedded()).thenReturn(embedded);
-            ServiceRegistration<?> keyManager = mock(ServiceRegistration.class);
-            doReturn(registration).when(context).registerService(any(String[].class), any(), any());
-            doReturn(consoleRegistration).when(context).registerService(eq(ConsoleCommandExtension.class.getName()),
-                    any(), any());
-            doReturn(keyManager).when(context).registerService(eq(EncryptionKeyManager.class.getName()),
-                    any(EmbeddedKeyManager.class), any());
+    void theStateIsRegisteredBeforeTheProvider() {
+        OpenBaoProvider provider = mock(OpenBaoProvider.class);
+        ServiceRegistration<?> keyManager = mock(ServiceRegistration.class);
+        doReturn(registration).when(bundleContext).registerService(any(String[].class), any(), any());
+        doReturn(consoleRegistration).when(bundleContext).registerService(eq(ConsoleCommandExtension.class.getName()),
+                any(), any());
+        doReturn(keyManager).when(bundleContext).registerService(eq(EncryptionKeyManager.class.getName()),
+                any(OpenBaoKeyManager.class), any());
 
-            new OpenBaoComponent(context, provider).deactivate();
+        OpenBaoComponent component = new OpenBaoComponent(bundleContext, provider);
 
-            verify(context, times(embedded ? 1 : 0)).registerService(eq(EncryptionKeyManager.class.getName()), any(),
-                    any());
-            verify(keyManager, times(embedded ? 1 : 0)).unregister();
-            if (embedded) {
-                InOrder order = inOrder(context);
-                order.verify(context).registerService(eq(EncryptionKeyManager.class.getName()), any(), any());
-                order.verify(context).registerService(any(String[].class), any(), any());
-            }
-        }
+        InOrder order = inOrder(bundleContext);
+        order.verify(bundleContext).registerService(eq(EncryptionKeyManager.class.getName()), any(), any());
+        order.verify(bundleContext).registerService(any(String[].class), any(), any());
+        component.deactivate();
+        verify(keyManager).unregister();
     }
 
     @Test
     void nothingStaysRegisteredWhenTheRegistrationFails() {
         OpenBaoProvider provider = mock(OpenBaoProvider.class);
-        when(provider.isEmbedded()).thenReturn(true);
         doReturn(registration).when(bundleContext).registerService(any(String[].class), any(), any());
         ServiceRegistration<?> keyManager = mock(ServiceRegistration.class);
         doReturn(keyManager).when(bundleContext).registerService(eq(EncryptionKeyManager.class.getName()), any(),
