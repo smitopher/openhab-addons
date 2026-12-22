@@ -19,7 +19,8 @@ The add-on has two modes:
   openHAB finds a TPM or a Secure Enclave by itself.
   On other hosts, set a backend in Settings → System Services → Secrets Platform Storage, for example a YubiKey with `pkcs11`.
   The backend `software` is NOT SECURE: anyone with a copy of the user data can read every secret.
-  If you change to hardware later, [reset](#reset) the embedded server and enter the secrets again, because an older backup still opens the old ones.
+  If you change to hardware later, [reset](#reset) the embedded server.
+  Also give your devices new passwords, because an older backup still opens the old ones.
   Without a backend, the add-on does not start.
 - **An OpenBao server with TLS** in external mode.
   openHAB accepts `http` only for a server on the same host.
