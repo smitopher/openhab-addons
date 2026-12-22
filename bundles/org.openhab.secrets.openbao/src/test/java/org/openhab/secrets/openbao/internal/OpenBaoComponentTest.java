@@ -19,6 +19,7 @@ import static org.mockito.Mockito.*;
 import java.util.Dictionary;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -26,6 +27,7 @@ import org.eclipse.jetty.client.HttpClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -81,5 +83,75 @@ class OpenBaoComponentTest {
         verify(registration).unregister();
         verify(consoleRegistration).unregister();
         assertThrows(Exception.class, () -> ((SecretProvider) service.getValue()).get("router"));
+    }
+
+    @Test
+    void providerIsRegisteredAgainWhenItBecomesReady() {
+        OpenBaoProvider provider = mock(OpenBaoProvider.class);
+        ServiceRegistration<?> second = mock(ServiceRegistration.class);
+        doReturn(registration, second).when(bundleContext).registerService(any(String[].class), any(), any());
+        doReturn(consoleRegistration).when(bundleContext).registerService(anyString(), any(), any());
+
+        OpenBaoComponent component = new OpenBaoComponent(bundleContext, provider);
+        ArgumentCaptor<Runnable> ready = ArgumentCaptor.forClass(Runnable.class);
+        verify(provider).setReadyListener(ready.capture());
+        ready.getValue().run();
+
+        InOrder order = inOrder(bundleContext, registration);
+        order.verify(bundleContext).registerService(any(String[].class), same(provider), isNull());
+        order.verify(registration).unregister();
+        order.verify(bundleContext).registerService(any(String[].class), same(provider), isNull());
+
+        component.deactivate();
+        verify(second).unregister();
+        ready.getValue().run();
+        verify(bundleContext, times(2)).registerService(any(String[].class), any(), any());
+    }
+
+    @Test
+    void providerThatBecomesReadyDuringTheRegistrationIsRegisteredAgain() {
+        OpenBaoProvider provider = mock(OpenBaoProvider.class);
+        AtomicReference<@Nullable Runnable> ready = new AtomicReference<>();
+        doAnswer(invocation -> {
+            ready.set(invocation.getArgument(0));
+            return null;
+        }).when(provider).setReadyListener(any());
+        doAnswer(invocation -> {
+            Runnable listener = ready.getAndSet(null);
+            if (listener != null) {
+                listener.run();
+            }
+            return registration;
+        }).when(bundleContext).registerService(any(String[].class), any(), any());
+        doReturn(consoleRegistration).when(bundleContext).registerService(anyString(), any(), any());
+
+        new OpenBaoComponent(bundleContext, provider);
+
+        verify(bundleContext, times(2)).registerService(any(String[].class), same(provider), isNull());
+        verify(registration).unregister();
+    }
+
+    @Test
+    void providerIsNotLeftRegisteredWhenTheComponentStopsMeanwhile() {
+        OpenBaoProvider provider = mock(OpenBaoProvider.class);
+        ServiceRegistration<?> second = mock(ServiceRegistration.class);
+        AtomicReference<@Nullable OpenBaoComponent> component = new AtomicReference<>();
+        doAnswer(invocation -> {
+            OpenBaoComponent running = component.get();
+            if (running == null) {
+                return registration;
+            }
+            running.deactivate();
+            return second;
+        }).when(bundleContext).registerService(any(String[].class), any(), any());
+        doReturn(consoleRegistration).when(bundleContext).registerService(anyString(), any(), any());
+
+        component.set(new OpenBaoComponent(bundleContext, provider));
+        ArgumentCaptor<Runnable> ready = ArgumentCaptor.forClass(Runnable.class);
+        verify(provider).setReadyListener(ready.capture());
+        ready.getValue().run();
+
+        verify(second).unregister();
+        verify(provider).deactivate();
     }
 }

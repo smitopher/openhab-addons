@@ -15,6 +15,7 @@ package org.openhab.secrets.openbao.internal;
 import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.io.console.extensions.ConsoleCommandExtension;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.secrets.EncryptionProvider;
@@ -28,6 +29,8 @@ import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.ConfigurationPolicy;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Creates the {@link OpenBaoProvider} from the add-on settings and registers it as a {@link SecretProvider} and an
@@ -39,7 +42,9 @@ import org.osgi.service.component.annotations.Reference;
  * <p>
  * The component does not start without a platform backend. It starts without a configuration, so the add-on runs in
  * embedded mode, its default, as soon as it is installed. It has no modified method on purpose: a configuration change
- * restarts it, and the new registration tells core to resolve waiting references again.
+ * restarts it, and the new registration tells core to resolve waiting references again. For the same reason, the
+ * component registers the provider again when the embedded server becomes ready. Otherwise the Things that wait for a
+ * secret would stay offline until core tries again, which can take minutes.
  *
  * @author Christopher Smith - Initial contribution
  */
@@ -49,9 +54,16 @@ public class OpenBaoComponent {
 
     private static final String[] SERVICES = { SecretProvider.class.getName(), EncryptionProvider.class.getName() };
 
+    private final Logger logger = LoggerFactory.getLogger(OpenBaoComponent.class);
+
+    private final BundleContext bundleContext;
     private final OpenBaoProvider provider;
-    private final ServiceRegistration<?> registration;
     private final ServiceRegistration<?> console;
+
+    // guarded by this. The service registry is never called with the lock, because it calls other components.
+    private @Nullable ServiceRegistration<?> registration;
+    private boolean readyBeforeRegistration;
+    private boolean stopped;
 
     @Activate
     public OpenBaoComponent(BundleContext bundleContext, @Reference PlatformSecureStorage storage,
@@ -61,9 +73,11 @@ public class OpenBaoComponent {
     }
 
     OpenBaoComponent(BundleContext bundleContext, OpenBaoProvider provider) {
+        this.bundleContext = bundleContext;
         this.provider = provider;
         ServiceRegistration<?> registered = null;
         try {
+            provider.setReadyListener(this::registerAgain);
             registered = bundleContext.registerService(SERVICES, provider, null);
             console = bundleContext.registerService(ConsoleCommandExtension.class.getName(),
                     new OpenBaoConsoleCommand(provider), null);
@@ -74,13 +88,56 @@ public class OpenBaoComponent {
             provider.deactivate();
             throw e;
         }
-        registration = registered;
+        boolean again;
+        synchronized (this) {
+            registration = registered;
+            again = readyBeforeRegistration;
+        }
+        if (again) {
+            registerAgain();
+        }
+    }
+
+    private void registerAgain() {
+        ServiceRegistration<?> previous;
+        synchronized (this) {
+            previous = registration;
+            if (previous == null) {
+                readyBeforeRegistration = true;
+                return;
+            }
+            if (stopped) {
+                return;
+            }
+        }
+        unregister(previous);
+        ServiceRegistration<?> next;
+        try {
+            next = bundleContext.registerService(SERVICES, provider, null);
+        } catch (IllegalStateException e) {
+            logger.debug("The provider is not registered again, because the bundle is stopping");
+            return;
+        }
+        synchronized (this) {
+            if (!stopped) {
+                registration = next;
+                return;
+            }
+        }
+        unregister(next);
     }
 
     @Deactivate
     public void deactivate() {
+        ServiceRegistration<?> current;
+        synchronized (this) {
+            stopped = true;
+            current = registration;
+        }
         unregister(console);
-        unregister(registration);
+        if (current != null) {
+            unregister(current);
+        }
         provider.deactivate();
     }
 

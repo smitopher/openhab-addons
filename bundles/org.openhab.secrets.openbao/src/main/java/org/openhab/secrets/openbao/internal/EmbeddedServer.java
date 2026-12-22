@@ -51,6 +51,11 @@ class EmbeddedServer {
     interface Listener {
         void ready(OpenBaoStore store);
 
+        /**
+         * Called after {@link #ready(OpenBaoStore)}, without the lock of the server, so it may call other services.
+         */
+        void announceReady();
+
         void unavailable(String reason);
     }
 
@@ -281,6 +286,7 @@ class EmbeddedServer {
                 listener.ready(store);
             }
             logger.info("The embedded OpenBao server is ready");
+            listener.announceReady();
             if (webUi) {
                 logger.info("The OpenBao web UI is at {}/ui. Before you log in, compare the SHA-256 fingerprint of its"
                         + " certificate in the browser: {}", settings.serverUri(), identity.fingerprint());

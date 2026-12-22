@@ -99,6 +99,7 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
 
     private volatile State state;
     private volatile boolean active = true;
+    private volatile @Nullable Runnable readyListener;
 
     private sealed interface State permits Ready, Unavailable {
     }
@@ -187,6 +188,11 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
                             }
 
                             @Override
+                            public void announceReady() {
+                                notifyReady();
+                            }
+
+                            @Override
                             public void unavailable(String reason) {
                                 if (state instanceof Unavailable last && last.reason().equals(reason)) {
                                     // each retry reports again, so only the first report is a warning
@@ -227,6 +233,21 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
         }
         if (server != null) {
             server.start();
+        }
+    }
+
+    /**
+     * Sets the listener that is called each time the provider becomes ready after its creation. It is called without a
+     * lock, on the thread that made the provider ready.
+     */
+    void setReadyListener(Runnable listener) {
+        readyListener = listener;
+    }
+
+    private void notifyReady() {
+        Runnable listener = readyListener;
+        if (active && listener != null) {
+            listener.run();
         }
     }
 
@@ -429,6 +450,7 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
         if (stored instanceof Ready) {
             logger.warn("{}", fallBackWarning(reason));
             setState(stored);
+            notifyReady();
         } else {
             setState(unavailable(reason));
         }

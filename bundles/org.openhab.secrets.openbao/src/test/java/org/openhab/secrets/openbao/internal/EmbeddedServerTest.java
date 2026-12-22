@@ -69,15 +69,22 @@ class EmbeddedServerTest {
     /**
      * Records what the server reports.
      */
-    private static class Recorder implements EmbeddedServer.Listener {
+    private class Recorder implements EmbeddedServer.Listener {
         // replaced before a reset, which makes the server ready again
         volatile CompletableFuture<OpenBaoStore> ready = new CompletableFuture<>();
+        final CompletableFuture<Boolean> announced = new CompletableFuture<>();
         final CompletableFuture<String> unavailable = new CompletableFuture<>();
         volatile String lastReason = "none";
 
         @Override
         public void ready(OpenBaoStore store) {
             ready.complete(store);
+        }
+
+        @Override
+        public void announceReady() {
+            EmbeddedServer current = server;
+            announced.complete(ready.isDone() && current != null && !Thread.holdsLock(current));
         }
 
         @Override
@@ -151,6 +158,7 @@ class EmbeddedServerTest {
         MemoryStorage storage = new MemoryStorage(true);
         Recorder first = start(storage);
         OpenBaoStore store = first.awaitReady();
+        assertTrue(first.announced.get(START_SECONDS, TimeUnit.SECONDS), "announced after ready, without the lock");
         SecretName name = SecretName.parse("test/router#password");
         store.put(name, "hunter2".toCharArray());
         assertEquals("hunter2", new String(store.get(name).orElseThrow()));
