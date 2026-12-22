@@ -55,6 +55,7 @@ class BaoProcess {
 
     private static final Duration STOP_WAIT = Duration.ofSeconds(10);
     private static final Duration START_TOLERANCE = Duration.ofSeconds(1);
+    private static final Duration PORT_WAIT = Duration.ofSeconds(10);
     private static final String PID_FILE = "bao.pid";
     private static final String CONFIG_ARGUMENT = "-config=";
     static final String CERTIFICATE_FILE = "server.crt";
@@ -91,9 +92,10 @@ class BaoProcess {
     synchronized void start(Path program, Consumer<Integer> onExit) throws IOException, GeneralSecurityException {
         prepareFolder();
         Files.createDirectories(directory.resolve("data"));
-        stopLeftOver();
-        requireFreePort(port);
-        requireFreePort(port + 1);
+        // Windows can take a moment to release the ports of a process that ended
+        Duration wait = stopLeftOver() ? PORT_WAIT : Duration.ZERO;
+        requireFreePort(port, wait);
+        requireFreePort(port + 1, wait);
         Path config = configFile();
         Files.writeString(config, configuration(directory, port, webUi), StandardCharsets.UTF_8);
 
@@ -207,20 +209,42 @@ class BaoProcess {
      * host.
      * TLS already keeps the unseal key from that program, but its error would not name the port.
      */
-    private static void requireFreePort(int port) throws IOException {
-        try (ServerSocket socket = new ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))) {
-            // free
-        } catch (IOException e) {
-            throw new IOException("Another program uses the port " + port
-                    + " on 127.0.0.1, for example a second openHAB on this host. Stop it, or choose another port in the"
-                    + " settings of the add-on.", e);
+    static void requireFreePort(int port, Duration wait) throws IOException {
+        long end = System.nanoTime() + wait.toNanos();
+        while (true) {
+            try (ServerSocket socket = new ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))) {
+                return;
+            } catch (IOException e) {
+                if (System.nanoTime() < end && sleep()) {
+                    continue;
+                }
+                throw new IOException("Another program uses the port " + port
+                        + " on 127.0.0.1, for example a second openHAB on this host. Stop it, or choose another port in the"
+                        + " settings of the add-on.", e);
+            }
         }
     }
 
-    private void stopLeftOver() throws IOException {
+    /**
+     * @return <code>false</code> if the thread was interrupted
+     */
+    private static boolean sleep() {
+        try {
+            Thread.sleep(100);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /**
+     * @return <code>true</code> if a server was stopped
+     */
+    private boolean stopLeftOver() throws IOException {
         Path pidFile = directory.resolve(PID_FILE);
         if (!Files.exists(pidFile)) {
-            return;
+            return false;
         }
         long pid;
         @Nullable
@@ -232,15 +256,18 @@ class BaoProcess {
             start = parts.length > 1 ? Instant.ofEpochMilli(Long.parseLong(parts[1])) : null;
         } catch (NumberFormatException e) {
             Files.delete(pidFile);
-            return;
+            return false;
         }
         Optional<ProcessHandle> handle = ProcessHandle.of(pid);
+        boolean stopped = false;
         // a PID can be reused, also by the OpenBao server of another program
         if (handle.isPresent() && handle.get().isAlive() && isOwnServer(handle.get().info(), configFile(), start)) {
             logger.info("Stopping the OpenBao server with PID {} that an earlier start left running", pid);
             stop(handle.get());
+            stopped = true;
         }
         Files.delete(pidFile);
+        return stopped;
     }
 
     private static String pidFileContent(ProcessHandle handle) {

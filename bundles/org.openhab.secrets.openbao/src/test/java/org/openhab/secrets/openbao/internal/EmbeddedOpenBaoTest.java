@@ -24,9 +24,13 @@ import java.nio.file.Path;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -65,6 +69,22 @@ class EmbeddedOpenBaoTest {
                 assertFalse(process.isRunning());
             }
         }
+    }
+
+    @Test
+    void waitsForThePortOfAStoppedServer() throws Exception {
+        ServerSocket other = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        int port = other.getLocalPort();
+        assertThrows(IOException.class, () -> BaoProcess.requireFreePort(port, Duration.ZERO));
+        CompletableFuture<Void> free = CompletableFuture.runAsync(() -> {
+            try {
+                BaoProcess.requireFreePort(port, Duration.ofSeconds(30));
+            } catch (IOException e) {
+                throw new CompletionException(e);
+            }
+        });
+        other.close();
+        free.get(60, TimeUnit.SECONDS);
     }
 
     @Test
