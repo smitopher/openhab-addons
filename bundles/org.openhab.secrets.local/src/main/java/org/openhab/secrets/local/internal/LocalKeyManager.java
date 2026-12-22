@@ -90,9 +90,10 @@ public class LocalKeyManager implements EncryptionKeyManager {
             Optional<LocalKey> key = keyStore.load();
             return new EncryptionKeyState(key.map(LocalKey::id).orElse(null),
                     key.isPresent() && keyStore.isRecoveryShown(key.get()), keyStore.isWritable(), null,
-                    key.isPresent() ? null : setupCommand());
+                    key.isPresent() ? null : setupCommand(), key.isPresent() && keyStore.isExposed(key.get()));
         } catch (PlatformKeyException e) {
-            return new EncryptionKeyState(null, false, keyStore.isWritable(), String.valueOf(e.getMessage()), null);
+            return new EncryptionKeyState(null, false, keyStore.isWritable(), String.valueOf(e.getMessage()), null,
+                    false);
         }
     }
 

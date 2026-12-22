@@ -43,6 +43,8 @@ public class LocalKeyStore {
 
     static final String KEY_NAME = "org.openhab.secrets.local";
     static final String SHOWN_FILE = "recovery-shown";
+    static final String EXPOSED_FILE = "software-key";
+    private static final String SOFTWARE_BACKEND = "software";
 
     private final Logger logger = LoggerFactory.getLogger(LocalKeyStore.class);
     private final PlatformSecureStorage storage;
@@ -89,6 +91,7 @@ public class LocalKeyStore {
                 Arrays.fill(bytes, (byte) 0);
             }
             cachedKey = key;
+            recordExposure(key);
         }
         return Optional.of(key);
     }
@@ -120,23 +123,54 @@ public class LocalKeyStore {
             Arrays.fill(bytes, (byte) 0);
         }
         cachedKey = key;
+        recordExposure(key);
+    }
+
+    /**
+     * Records the id of a key that the software backend protects. Core moves the key to hardware later, but an older
+     * copy of the user data still opens it.
+     */
+    private void recordExposure(LocalKey key) {
+        if (SOFTWARE_BACKEND.equals(storage.getBackendId()) && !isRecorded(EXPOSED_FILE, key)) {
+            try {
+                record(EXPOSED_FILE, key);
+            } catch (IOException e) {
+                logger.warn("Cannot record that the software backend protects the key {}: {}", key.id(),
+                        e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * @return <code>true</code> if hardware protects this key now, but the software backend protected it before
+     */
+    synchronized boolean isExposed(LocalKey key) {
+        return !SOFTWARE_BACKEND.equals(storage.getBackendId()) && isRecorded(EXPOSED_FILE, key);
     }
 
     /**
      * @return <code>true</code> if a person already saw the recovery key of this key
      */
     synchronized boolean isRecoveryShown(LocalKey key) {
+        return isRecorded(SHOWN_FILE, key);
+    }
+
+    synchronized void setRecoveryShown(LocalKey key) throws IOException {
+        record(SHOWN_FILE, key);
+    }
+
+    private boolean isRecorded(String fileName, LocalKey key) {
         try {
-            Path file = folder.resolve(SHOWN_FILE);
+            Path file = folder.resolve(fileName);
             return Files.exists(file) && key.id().equals(Files.readString(file).trim());
         } catch (IOException e) {
-            logger.debug("Cannot read {}: {}", SHOWN_FILE, e.getMessage());
+            logger.debug("Cannot read {}: {}", fileName, e.getMessage());
             return false;
         }
     }
 
-    synchronized void setRecoveryShown(LocalKey key) throws IOException {
+    private void record(String fileName, LocalKey key) throws IOException {
         Files.createDirectories(folder);
-        Files.writeString(folder.resolve(SHOWN_FILE), key.id());
+        Files.writeString(folder.resolve(fileName), key.id());
     }
 }

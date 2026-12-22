@@ -55,19 +55,19 @@ class LocalKeyManagerTest {
 
     @Test
     void reportsTheStateWithoutCreatingAKey() throws Exception {
-        assertEquals(new EncryptionKeyState(null, false, true, null, null), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(null, false, true, null, null, false), manager.getKeyState());
         assertEquals(0, storage.stores);
 
         LocalKey key = store.loadOrCreate();
-        assertEquals(new EncryptionKeyState(key.id(), false, true, null, null), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(key.id(), false, true, null, null, false), manager.getKeyState());
         manager.takeRecoveryKey();
-        assertEquals(new EncryptionKeyState(key.id(), true, true, null, null), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(key.id(), true, true, null, null, false), manager.getKeyState());
     }
 
     @Test
     void reportsAKeyThatCannotBeOpenedAsAProblem() {
         storage.broken = true;
-        assertEquals(new EncryptionKeyState(null, false, true, "the TPM does not open it", null),
+        assertEquals(new EncryptionKeyState(null, false, true, "the TPM does not open it", null, false),
                 manager.getKeyState());
         assertReason(Reason.UNAVAILABLE, manager::takeRecoveryKey);
     }
@@ -99,7 +99,7 @@ class LocalKeyManagerTest {
         verifyNoInteractions(componentContext);
 
         manager.restoreKey(recoveryKey, true);
-        assertEquals(new EncryptionKeyState(key.id(), true, true, null, null), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(key.id(), true, true, null, null, false), manager.getKeyState());
         verify(componentContext).enableComponent(LocalEncryptionProvider.COMPONENT_NAME);
     }
 
@@ -133,6 +133,22 @@ class LocalKeyManagerTest {
         assertNotEquals(old.id(), state.keyId());
         assertFalse(state.recoveryKeyShown());
         verify(componentContext).enableComponent(LocalEncryptionProvider.COMPONENT_NAME);
+    }
+
+    @Test
+    void reportsAKeyThatTheSoftwareBackendProtectedBeforeUntilItIsReplaced() throws Exception {
+        storage.backendId = "software";
+        LocalKey key = store.loadOrCreate();
+        assertFalse(manager.getKeyState().exposed());
+
+        // core moved the sealed value to the TPM
+        storage.backendId = "cng";
+        store = new LocalKeyStore(storage, folder);
+        manager = new LocalKeyManager(store, componentContext);
+        assertEquals(new EncryptionKeyState(key.id(), false, true, null, null, true), manager.getKeyState());
+
+        manager.resetKey();
+        assertFalse(manager.getKeyState().exposed());
     }
 
     @Test

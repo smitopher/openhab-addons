@@ -19,8 +19,12 @@ On other hosts, open Settings → Secrets in the Main UI and choose a backend:
 - The backend `software` on a host without such hardware, for example a Raspberry Pi.
   It is NOT SECURE: the key is a file in `userdata/secrets`, and anyone with a copy of the user data can read every secret.
   It protects only a configuration that you share without the user data.
+  If you change to hardware later, make a new key on the Secrets page and enter the passwords of your Things again, because an older backup still opens the old key.
 
 The Secrets page shows the backend, the key and the next step.
+The recovery key, a restore and a reset need HTTPS or a browser on the openHAB host.
+If a reverse proxy serves the Main UI, let it send the header `X-Forwarded-Proto`, so that openHAB knows whether the browser uses HTTPS.
+
 Every action also has a command in the [console](https://www.openhab.org/docs/administration/console.html), and `openhab:local status` shows the same state there.
 
 ## Encrypt a Password in the Main UI
@@ -32,7 +36,9 @@ The field then shows `Encrypted`, and `Replace` lets you enter a new password.
 A password that was saved before you installed the add-on stays as it is until you enable `Encrypt when I save` for it.
 Older backups of openHAB, for example in `userdata/jsondb/backup`, still contain such a password, so change the password on the device or service too.
 
-If openHAB cannot encrypt the password, it does not save the Thing.
+If openHAB cannot encrypt the password, for example because the YubiKey is not plugged in, it does not save the Thing.
+To save the password unencrypted anyway, enable `Save without encryption`.
+The Main UI can notice this only while the add-on runs, or when you replace an encrypted password.
 The Main UI does not encrypt a password that you type in the `Code` tab.
 
 ## Encrypt a Value for a File
@@ -145,8 +151,9 @@ The commands are for Ubuntu and Debian, and for a service that runs as the user 
    With this touch policy, openHAB can start when nobody is there.
 
    ```shell
-   sudo ykman piv keys generate --algorithm ECCP256 --pin-policy ONCE --touch-policy NEVER 9d /tmp/9d.pem
-   sudo ykman piv certificates generate --subject "CN=openHAB" --valid-days 3650 9d /tmp/9d.pem
+   sudo ykman piv keys generate --algorithm ECCP256 --pin-policy ONCE --touch-policy NEVER 9d /root/9d.pem
+   sudo ykman piv certificates generate --subject "CN=openHAB" --valid-days 3650 9d /root/9d.pem
+   sudo rm /root/9d.pem
    ```
 
 1. Allow openHAB to use the smart card service.
