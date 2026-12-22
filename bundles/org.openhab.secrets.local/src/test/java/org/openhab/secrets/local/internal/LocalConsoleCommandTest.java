@@ -45,7 +45,7 @@ class LocalConsoleCommandTest {
     private final MemoryStorage storage = new MemoryStorage();
     private final SecretService secretService = mock(SecretService.class);
     private final ComponentContext componentContext = mock(ComponentContext.class);
-    private final LocalConsoleCommand command = new LocalConsoleCommand(secretService, componentContext);
+    private final LocalConsoleCommand command = new LocalConsoleCommand(secretService);
     private @NonNullByDefault({}) LocalKeyStore store;
 
     /**
@@ -89,7 +89,7 @@ class LocalConsoleCommandTest {
     @BeforeEach
     void setUp() {
         store = new LocalKeyStore(storage, folder);
-        command.keyStore = store;
+        command.keyManager = new LocalKeyManager(store, componentContext);
     }
 
     private ScriptedConsole run(String line, String... answers) {
@@ -107,7 +107,7 @@ class LocalConsoleCommandTest {
 
     @Test
     void statusNamesTheSettingsWithoutABackend() {
-        command.keyStore = null;
+        command.keyManager = null;
         String output = run("status").output();
         assertTrue(output.contains("Secrets Platform Storage"));
         assertTrue(output.contains("NOT SECURE"));
@@ -180,7 +180,7 @@ class LocalConsoleCommandTest {
     void doesNotShowTheRecoveryKeyIfItCannotRecordIt() throws Exception {
         LocalKey key = store.loadOrCreate();
         Path file = Files.writeString(folder.resolve("file"), "");
-        command.keyStore = new LocalKeyStore(storage, file.resolve("folder"));
+        command.keyManager = new LocalKeyManager(new LocalKeyStore(storage, file.resolve("folder")), componentContext);
         assertFalse(run("recovery").output().contains(key.toRecoveryKey()));
     }
 

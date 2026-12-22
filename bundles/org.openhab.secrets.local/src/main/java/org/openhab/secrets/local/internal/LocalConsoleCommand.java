@@ -15,17 +15,17 @@ package org.openhab.secrets.local.internal;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.io.console.Console;
 import org.openhab.core.io.console.extensions.AbstractConsoleCommandExtension;
 import org.openhab.core.io.console.extensions.ConsoleCommandExtension;
-import org.openhab.core.secrets.PlatformKeyException;
+import org.openhab.core.secrets.EncryptionKeyException;
+import org.openhab.core.secrets.EncryptionKeyException.Reason;
+import org.openhab.core.secrets.EncryptionKeyState;
 import org.openhab.core.secrets.SecretProviderException;
 import org.openhab.core.secrets.SecretService;
-import org.osgi.service.component.ComponentContext;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
@@ -58,17 +58,15 @@ public class LocalConsoleCommand extends AbstractConsoleCommandExtension {
             + " backend 'software' works. It is NOT SECURE: anyone with a copy of userdata can read every secret.";
 
     private final SecretService secretService;
-    private final ComponentContext componentContext;
 
     // available only while the platform secure storage is available
     @Reference(cardinality = ReferenceCardinality.OPTIONAL, policy = ReferencePolicy.DYNAMIC)
-    protected volatile @Nullable LocalKeyStore keyStore;
+    protected volatile @Nullable LocalKeyManager keyManager;
 
     @Activate
-    public LocalConsoleCommand(final @Reference SecretService secretService, ComponentContext componentContext) {
+    public LocalConsoleCommand(final @Reference SecretService secretService) {
         super(LocalEncryptionProvider.PROVIDER_ID, "Encrypt values for the configuration with a key of this host.");
         this.secretService = secretService;
-        this.componentContext = componentContext;
     }
 
     @Override
@@ -89,38 +87,40 @@ public class LocalConsoleCommand extends AbstractConsoleCommandExtension {
             printUsage(console);
             return;
         }
-        LocalKeyStore store = keyStore;
-        if (store == null) {
+        LocalKeyManager manager = keyManager;
+        if (manager == null) {
             console.println(NO_STORAGE);
             return;
         }
         try {
             switch (subcommand) {
-                case STATUS -> status(store, console);
+                case STATUS -> status(manager, console);
                 case ENCRYPT -> encrypt(args[1], args[2], console);
-                case RECOVERY -> recovery(store, console);
-                case RESTORE -> restore(store, console);
-                default -> reset(store, console);
+                case RECOVERY -> recovery(manager, console);
+                case RESTORE -> restore(manager, console);
+                default -> reset(manager, console);
             }
         } catch (UnsupportedOperationException e) {
             console.println("This console cannot read hidden input. Use the Karaf console.");
-        } catch (PlatformKeyException | SecretProviderException | IOException | IllegalArgumentException e) {
+        } catch (EncryptionKeyException | SecretProviderException | IOException e) {
             console.println(String.valueOf(e.getMessage()));
         }
     }
 
-    private void status(LocalKeyStore store, Console console) throws PlatformKeyException {
-        console.println("Backend: " + store.backendId()
-                + ("software".equals(store.backendId())
-                        ? " (NOT SECURE: anyone with a copy of userdata can read every" + " secret)"
+    private void status(LocalKeyManager manager, Console console) {
+        String backendId = manager.getBackendId();
+        EncryptionKeyState state = manager.getKeyState();
+        console.println("Backend: " + backendId
+                + ("software".equals(backendId) ? " (NOT SECURE: anyone with a copy of userdata can read every secret)"
                         : ""));
-        Optional<LocalKey> key = store.load();
-        if (key.isPresent()) {
-            console.println("Key: " + key.get().id());
-            console.println(store.isRecoveryShown(key.get()) ? "Recovery key: already shown"
+        if (state.problem() != null) {
+            console.println("This host cannot open its key: " + state.problem());
+        } else if (state.keyId() != null) {
+            console.println("Key: " + state.keyId());
+            console.println(state.recoveryKeyShown() ? "Recovery key: already shown"
                     : "Recovery key: not shown yet. Run 'openhab:local " + RECOVERY + "' and keep the key offline.");
         } else {
-            console.println(store.isWritable()
+            console.println(state.writable()
                     ? "Key: none. The first 'openhab:local " + ENCRYPT + "' creates it. If your configuration already"
                             + " has encrypted values, run 'openhab:local " + RESTORE + "' instead."
                     : "Key: none. openHAB cannot write to this backend, so an administrator must seal the key, see the"
@@ -149,91 +149,63 @@ public class LocalConsoleCommand extends AbstractConsoleCommandExtension {
         console.println("It works only for the parameter '" + parameter + "' of '" + uid + "'.");
     }
 
-    private void recovery(LocalKeyStore store, Console console) throws PlatformKeyException, IOException {
-        Optional<LocalKey> key = store.load();
-        if (key.isEmpty()) {
-            console.println("This host has no key yet. The first 'openhab:local " + ENCRYPT + "' creates it.");
-            return;
-        }
-        if (store.isRecoveryShown(key.get())) {
-            console.println("The recovery key was already shown.");
-            return;
-        }
-        // recorded first, so that the key is not on the screen if the record fails
-        store.setRecoveryShown(key.get());
-        console.println("Recovery key of the key " + key.get().id() + ":");
+    private void recovery(LocalKeyManager manager, Console console) throws EncryptionKeyException {
+        char[] recoveryKey = manager.takeRecoveryKey();
+        console.println("Recovery key of the key " + manager.getKeyState().keyId() + ":");
         console.println("");
-        console.println("    " + key.get().toRecoveryKey());
+        console.println("    " + new String(recoveryKey));
         console.println("");
+        Arrays.fill(recoveryKey, '\0');
         console.println(
                 "Write it down now and keep it offline. This command does not show it again. Anyone with this key"
                         + " and your configuration can read every encrypted value. Without it, the values are lost when this host"
                         + " fails.");
     }
 
-    private void restore(LocalKeyStore store, Console console) throws PlatformKeyException, IOException {
-        if (!store.isWritable()) {
-            console.println("openHAB cannot write to the backend '" + store.backendId()
-                    + "'. An administrator must seal the recovery key, see the README of the add-on.");
-            return;
-        }
-        LocalKey restored = LocalKey.fromRecoveryKey(console.readLine("Recovery key: ", MASK));
-        String currentId = null;
+    private void restore(LocalKeyManager manager, Console console) throws EncryptionKeyException, IOException {
+        EncryptionKeyState before = manager.getKeyState();
+        // without this check, the console asks for the recovery key in vain
+        char[] recoveryKey = before.writable() ? console.readLine("Recovery key: ", MASK).toCharArray() : new char[0];
         try {
-            currentId = store.load().map(LocalKey::id).orElse(null);
-        } catch (PlatformKeyException e) {
-            currentId = "that this host cannot open";
+            try {
+                manager.restoreKey(recoveryKey, false);
+            } catch (EncryptionKeyException e) {
+                if (e.getReason() != Reason.OTHER_KEY_EXISTS) {
+                    throw e;
+                }
+                console.println(String.valueOf(e.getMessage()));
+                if (!REPLACE_WORD.equals(console.readLine("Type " + REPLACE_WORD + " to replace it: ", null).trim())) {
+                    console.println("Nothing was changed.");
+                    return;
+                }
+                manager.restoreKey(recoveryKey, true);
+            }
+        } finally {
+            Arrays.fill(recoveryKey, '\0');
         }
-        if (restored.id().equals(currentId)) {
-            console.println("This host already uses the key " + restored.id() + ".");
-            return;
+        String keyId = manager.getKeyState().keyId();
+        console.println(keyId != null && keyId.equals(before.keyId()) ? "This host already uses the key " + keyId + "."
+                : "Restored the key " + keyId + ". Things with its encrypted values start now.");
+    }
+
+    private void reset(LocalKeyManager manager, Console console) throws EncryptionKeyException, IOException {
+        EncryptionKeyState state = manager.getKeyState();
+        if (state.problem() != null) {
+            console.println("This host cannot open its key: " + state.problem());
         }
-        if (currentId != null) {
-            console.println("This host already has a key (" + currentId
-                    + "). Values that it encrypted do not work after" + " you replace it.");
-            if (!REPLACE_WORD.equals(console.readLine("Type " + REPLACE_WORD + " to replace it: ", null).trim())) {
+        if (state.writable() && (state.keyId() != null || state.problem() != null)) {
+            console.println("A reset replaces the key of this host. It cannot be undone. Every existing"
+                    + " ${ENCRYPTED:local/...} value stops working, and you must encrypt each of them again. Only the"
+                    + " recovery key of the old key can make the old values work again.");
+            if (!RESET_WORD.equals(console.readLine("Type " + RESET_WORD + " to make a new key: ", null).trim())) {
                 console.println("Nothing was changed.");
                 return;
             }
         }
-        store.store(restored);
-        store.setRecoveryShown(restored);
-        restartProvider();
-        console.println("Restored the key " + restored.id() + ". Things with its encrypted values start now.");
-    }
-
-    private void reset(LocalKeyStore store, Console console) throws PlatformKeyException, IOException {
-        if (!store.isWritable()) {
-            console.println("openHAB cannot write to the backend '" + store.backendId()
-                    + "'. An administrator must seal a new key, see the README of the add-on.");
-            return;
-        }
-        try {
-            if (store.load().isEmpty()) {
-                console.println("This host has no key yet. The first 'openhab:local " + ENCRYPT + "' creates it.");
-                return;
-            }
-        } catch (PlatformKeyException e) {
-            console.println("This host cannot open its key: " + e.getMessage());
-        }
-        console.println("A reset replaces the key of this host. It cannot be undone. Every existing"
-                + " ${ENCRYPTED:local/...} value stops working, and you must encrypt each of them again. Only the"
-                + " recovery key of the old key can make the old values work again.");
-        if (!RESET_WORD.equals(console.readLine("Type " + RESET_WORD + " to make a new key: ", null).trim())) {
-            console.println("Nothing was changed.");
-            return;
-        }
-        LocalKey key = LocalKey.random();
-        store.store(key);
-        restartProvider();
-        console.println("Made the new key " + key.id() + ". Run 'openhab:local " + RECOVERY
+        // reports a missing key and a backend that openHAB cannot write to
+        manager.resetKey();
+        console.println("Made the new key " + manager.getKeyState().keyId() + ". Run 'openhab:local " + RECOVERY
                 + "' and keep its recovery key offline. Then encrypt your values again now: a Thing that runs keeps its old"
                 + " value only until it restarts.");
-    }
-
-    // a new registration makes core resolve the references again at once
-    private void restartProvider() {
-        componentContext.disableComponent(LocalEncryptionProvider.COMPONENT_NAME);
-        componentContext.enableComponent(LocalEncryptionProvider.COMPONENT_NAME);
     }
 }
