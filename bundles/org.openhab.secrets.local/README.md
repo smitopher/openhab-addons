@@ -15,7 +15,7 @@ openHAB needs a place for the key that encrypts the values.
 It finds a TPM on Windows and Linux and the Secure Enclave of a Mac by itself.
 On other hosts, open Settings → Secrets in the Main UI and choose a backend:
 
-- A hardware token with `pkcs11`, for example a YubiKey.
+- A hardware token with `pkcs11`, for example a YubiKey. See [Use a YubiKey on Linux](#use-a-yubikey-on-linux).
 - The backend `software` on a host without such hardware, for example a Raspberry Pi.
   It is NOT SECURE: the key is a file in `userdata/secrets`, and anyone with a copy of the user data can read every secret.
   It protects only a configuration that you share without the user data.
@@ -116,6 +116,79 @@ read -rsp "Recovery key: " KEY && printf %s "$KEY" | tr -d ' -' | tr a-z A-Z | b
     | sudo systemd-creds encrypt --with-key=tpm2 --name=org.openhab.secrets.local - \
     /etc/credstore.openhab/org.openhab.secrets.local; unset KEY
 ```
+
+## Use a YubiKey on Linux
+
+openHAB can keep its key on a YubiKey 5 with the backend `pkcs11`.
+The commands are for Ubuntu and Debian, and for a service that runs as the user `openhab`.
+
+1. Install the smart card service and the YubiKey tools, and then plug in the YubiKey:
+
+   ```shell
+   sudo apt install pcscd ykcs11 yubikey-manager
+   sudo systemctl restart systemd-udevd
+   ```
+
+1. If the YubiKey is new, change its factory PIN `123456`, its factory PUK `12345678` and its management key.
+   The PUK unlocks the YubiKey after three wrong PINs, so write it down.
+
+   ```shell
+   sudo ykman piv access change-pin
+   sudo ykman piv access change-puk
+   sudo ykman piv access change-management-key --algorithm AES256 --protect
+   ```
+
+1. Look at `sudo ykman piv info`.
+   If slot 9D is in use, stop here.
+   The next step replaces its key, and nothing can bring the old key back.
+1. Create a key and its certificate in slot 9d.
+   With this touch policy, openHAB can start when nobody is there.
+
+   ```shell
+   sudo ykman piv keys generate --algorithm ECCP256 --pin-policy ONCE --touch-policy NEVER 9d /tmp/9d.pem
+   sudo ykman piv certificates generate --subject "CN=openHAB" --valid-days 3650 9d /tmp/9d.pem
+   ```
+
+1. Allow openHAB to use the smart card service.
+   Without this rule, only a person who is logged in at the host can use it.
+   Save the rule as `/etc/polkit-1/rules.d/50-openhab-pcscd.rules`:
+
+   ```javascript
+   polkit.addRule(function(action, subject) {
+       if ((action.id == "org.debian.pcsc-lite.access_pcsc" || action.id == "org.debian.pcsc-lite.access_card")
+               && subject.user == "openhab") {
+           return polkit.Result.YES;
+       }
+   });
+   ```
+
+1. Give openHAB the PIN, because it logs in to the YubiKey at every start.
+   This command asks for the PIN and does not show it:
+
+   ```shell
+   read -rsp "PIN: " PIN && printf %s "$PIN" | sudo sh -c 'umask 077; cat > /etc/openhab-yubikey.pin'; unset PIN
+   sudo chown openhab:openhab /etc/openhab-yubikey.pin
+   ```
+
+   On a host with a TPM, openHAB refuses a PIN file.
+   Seal the PIN with the TPM there, as the description of the setting `PKCS#11 PIN Credential` explains.
+1. Open Settings → Secrets → Settings in the Main UI, and enter these values:
+
+   | Setting           | Value                                    |
+   |-------------------|------------------------------------------|
+   | Backend           | `PKCS#11 token (YubiKey PIV, HSM)`       |
+   | PKCS#11 Library   | `/usr/lib/x86_64-linux-gnu/libykcs11.so` |
+   | PKCS#11 Key Alias | `X.509 Certificate for Key Management`   |
+   | PKCS#11 PIN File  | `/etc/openhab-yubikey.pin`               |
+
+   On a Raspberry Pi with a 64-bit system, the library is in `/usr/lib/aarch64-linux-gnu`.
+
+The Secrets page then shows `A hardware token`.
+If it does not, the log of openHAB names the cause.
+Each start with a wrong PIN uses one of the three attempts, so correct the PIN before you restart openHAB.
+
+Things that run stay online when you remove the YubiKey.
+After you plug it in again, restart openHAB or save the settings again.
 
 ## Keep the Configuration in Git
 
