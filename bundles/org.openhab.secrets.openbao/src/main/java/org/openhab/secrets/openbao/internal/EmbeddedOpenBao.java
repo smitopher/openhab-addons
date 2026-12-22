@@ -123,16 +123,14 @@ class EmbeddedOpenBao {
     /**
      * Initializes or unseals the running server, and sets up the engines and the AppRole if needed.
      *
-     * @param isRunning whether the server that openHAB started still runs. If not, another program answers on its port.
+     * @param isRunning whether the server that openHAB started still runs
+     * @param onAnswer called when the server has answered, so it has loaded its TLS key
      * @return the credentials of the AppRole for openHAB
      */
-    Credentials open(EmbeddedKey key, BooleanSupplier isRunning)
+    Credentials open(EmbeddedKey key, BooleanSupplier isRunning, Runnable onAnswer)
             throws EmbeddedException, OpenBaoException, IOException {
-        int status = waitForServer();
-        if (!isRunning.getAsBoolean()) {
-            throw new OpenBaoException(OpenBaoException.NO_RESPONSE,
-                    "The embedded OpenBao server stopped during its start");
-        }
+        int status = waitForServer(isRunning);
+        onAnswer.run();
         Path stateFile = directory.resolve(STATE_FILE);
         State state;
         if (status == 501) {
@@ -380,10 +378,14 @@ class EmbeddedOpenBao {
     }
 
     // sys/health answers 501 before initialization, 503 while sealed, 429 on a standby node and 200 when active
-    private int waitForServer() throws OpenBaoException {
+    private int waitForServer(BooleanSupplier isRunning) throws OpenBaoException {
         Instant deadline = clock.instant().plus(READY_TIMEOUT);
         OpenBaoException last = null;
         while (clock.instant().isBefore(deadline)) {
+            if (!isRunning.getAsBoolean()) {
+                throw new OpenBaoException(OpenBaoException.NO_RESPONSE,
+                        "The embedded OpenBao server stopped during its start");
+            }
             try {
                 return client.send("GET", "sys/health", null, null).status();
             } catch (OpenBaoException e) {

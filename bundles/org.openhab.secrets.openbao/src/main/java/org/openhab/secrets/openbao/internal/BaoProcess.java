@@ -29,6 +29,7 @@ import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
+import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.util.EnumSet;
 import java.util.List;
@@ -53,23 +54,28 @@ class BaoProcess {
 
     private static final Duration STOP_WAIT = Duration.ofSeconds(10);
     private static final String PID_FILE = "bao.pid";
+    static final String CERTIFICATE_FILE = "server.crt";
+    static final String KEY_FILE = "server.key";
 
     private final Logger logger = LoggerFactory.getLogger(BaoProcess.class);
 
     private final Path directory;
     private final int port;
     private final boolean webUi;
+    private final ServerIdentity identity;
     private @Nullable Process process;
 
     /**
      * @param directory the data folder, for example <code>userdata/openbao</code>
      * @param port the API port on 127.0.0.1. The cluster port is the next one.
      * @param webUi <code>true</code> to serve the OpenBao web UI on the API port
+     * @param identity the TLS key and certificate of the server
      */
-    BaoProcess(Path directory, int port, boolean webUi) {
+    BaoProcess(Path directory, int port, boolean webUi, ServerIdentity identity) {
         this.directory = directory;
         this.port = port;
         this.webUi = webUi;
+        this.identity = identity;
     }
 
     /**
@@ -79,7 +85,7 @@ class BaoProcess {
      * @param onExit called when the server stops, with its exit code
      * @throws IOException if the server cannot start, or if another program uses one of its ports
      */
-    synchronized void start(Path program, Consumer<Integer> onExit) throws IOException {
+    synchronized void start(Path program, Consumer<Integer> onExit) throws IOException, GeneralSecurityException {
         Files.createDirectories(directory.resolve("data"));
         stopLeftOver();
         requireFreePort(port);
@@ -87,6 +93,9 @@ class BaoProcess {
         restrictFolder(directory);
         Path config = directory.resolve("config.hcl");
         Files.writeString(config, configuration(directory, port, webUi), StandardCharsets.UTF_8);
+
+        identity.writeCertificate(directory.resolve(CERTIFICATE_FILE));
+        identity.writeKey(directory.resolve(KEY_FILE));
 
         ProcessBuilder builder = new ProcessBuilder(program.toString(), "server", "-config=" + config);
         builder.directory(directory.toFile());
@@ -121,6 +130,18 @@ class BaoProcess {
         } catch (IOException e) {
             logger.debug("Cannot delete the PID file of OpenBao: {}", e.getMessage());
         }
+        deleteKeyFile();
+    }
+
+    /**
+     * Deletes the file with the private TLS key. OpenBao reads it only at its start.
+     */
+    void deleteKeyFile() {
+        try {
+            Files.deleteIfExists(directory.resolve(KEY_FILE));
+        } catch (IOException e) {
+            logger.warn("Cannot delete the private TLS key of the embedded OpenBao server: {}", e.getMessage());
+        }
     }
 
     synchronized boolean isRunning() {
@@ -137,11 +158,14 @@ class BaoProcess {
 
                 listener "tcp" {
                   address     = "127.0.0.1:%d"
-                  tls_disable = true
+                  tls_cert_file            = "%s"
+                  tls_key_file             = "%s"
+                  tls_min_version          = "tls13"
+                  tls_disable_client_certs = true
                 }
 
-                api_addr      = "http://127.0.0.1:%d"
-                cluster_addr  = "http://127.0.0.1:%d"
+                api_addr      = "https://127.0.0.1:%d"
+                cluster_addr  = "https://127.0.0.1:%d"
                 disable_mlock = true
                 ui            = %b
 
@@ -152,8 +176,9 @@ class BaoProcess {
                     mode      = "0600"
                   }
                 }
-                """.formatted(hclString(directory.resolve("data")), port, port, port + 1, webUi,
-                hclString(directory.resolve(EmbeddedOpenBao.AUDIT_FILE)));
+                """.formatted(hclString(directory.resolve("data")), port,
+                hclString(directory.resolve(CERTIFICATE_FILE)), hclString(directory.resolve(KEY_FILE)), port, port + 1,
+                webUi, hclString(directory.resolve(EmbeddedOpenBao.AUDIT_FILE)));
     }
 
     // HCL takes forward slashes on Windows too, and a backslash would start an escape
@@ -162,8 +187,9 @@ class BaoProcess {
     }
 
     /**
-     * The start fails if another program uses the port. Otherwise openHAB would send the unseal key and its login to
-     * that program, which can be the OpenBao server of another openHAB on this host.
+     * The start fails if another program uses the port, which can be the OpenBao server of another openHAB on this
+     * host.
+     * TLS already keeps the unseal key from that program, but its error would not name the port.
      */
     private static void requireFreePort(int port) throws IOException {
         try (ServerSocket socket = new ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))) {

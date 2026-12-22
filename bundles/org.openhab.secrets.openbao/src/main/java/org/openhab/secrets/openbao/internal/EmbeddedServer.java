@@ -14,6 +14,7 @@ package org.openhab.secrets.openbao.internal;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Optional;
@@ -84,7 +85,7 @@ class EmbeddedServer {
     private boolean stopped;
 
     EmbeddedServer(Environment environment, PlatformSecureStorage storage, OpenBaoSettings settings, String baoPath,
-            boolean webUi, HttpClient httpClient, Clock clock, Listener listener) {
+            boolean webUi, ServerIdentity identity, HttpClient httpClient, Clock clock, Listener listener) {
         this.environment = environment;
         this.storage = storage;
         this.settings = settings;
@@ -92,7 +93,7 @@ class EmbeddedServer {
         this.clock = clock;
         this.listener = listener;
         int port = settings.serverUri().getPort();
-        this.process = new BaoProcess(environment.directory(), port, webUi);
+        this.process = new BaoProcess(environment.directory(), port, webUi, identity);
         this.openBao = new EmbeddedOpenBao(environment.directory(), settings, httpClient, clock);
     }
 
@@ -246,7 +247,7 @@ class EmbeddedServer {
                 mine = started;
                 process.start(program, exitCode -> exited(started, exitCode));
             }
-            Credentials credentials = openBao.open(current, process::isRunning);
+            Credentials credentials = openBao.open(current, process::isRunning, process::deleteKeyFile);
             OpenBaoClient client = openBao.client();
             OpenBaoStore store = new OpenBaoStore(client,
                     new AppRoleTokens(client, credentials.roleId(), credentials.secretId(), clock),
@@ -267,7 +268,7 @@ class EmbeddedServer {
         } catch (EmbeddedException e) {
             // a setting or the data folder must change first, so the start is not repeated
             failed(e.getMessage(), false, mine);
-        } catch (OpenBaoException | IOException e) {
+        } catch (OpenBaoException | IOException | GeneralSecurityException e) {
             failed("The embedded OpenBao server cannot start: " + e.getMessage(), true, mine);
         } catch (RuntimeException e) {
             logger.warn("The embedded OpenBao server cannot start", e);
@@ -303,6 +304,7 @@ class EmbeddedServer {
             return;
         }
         generation++;
+        process.deleteKeyFile();
         listener.unavailable("The embedded OpenBao server stopped with exit code " + exitCode
                 + ". openHAB starts it again in " + RETRY_DELAY.toSeconds() + " seconds. The debug log of "
                 + BaoProcess.class.getPackageName() + " shows its output.");

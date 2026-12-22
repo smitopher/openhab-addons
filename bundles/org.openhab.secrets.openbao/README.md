@@ -32,6 +32,10 @@ The add-on does everything that [Configure OpenBao](#configure-openbao) and [Enr
    Without either, it downloads OpenBao 2.7.4 from GitHub and refuses the download if its SHA-256 hash differs from the hash in the add-on.
 1. It runs `bao server` on `127.0.0.1`, on the port from the setting `port` and the next one.
    The server keeps its data in `userdata/openbao`, encrypted by OpenBao.
+1. It connects to the server with TLS, and trusts only the certificate that it creates for the server at each start of the add-on.
+   So another program on that port never receives the unseal key or a login.
+   OpenBao reads the private key of the certificate from the file `userdata/openbao/server.key`, which only the account of openHAB can read.
+   openHAB deletes this file when the server answers, usually after a few seconds.
 1. On the first start, it initializes OpenBao, and creates the KV and Transit engines, the Transit key, a policy and an AppRole for openHAB.
    It also enables a login with a user name and a password for people, and then revokes the root token.
 1. The server writes an audit log to `userdata/openbao/audit.log`.
@@ -94,7 +98,8 @@ So the value is not on the command line, in the console history or in a log.
 
 ### The Web UI
 
-The setting `webUi` enables the OpenBao web UI at `http://127.0.0.1:8210/ui`.
+The setting `webUi` enables the OpenBao web UI at `https://127.0.0.1:8210/ui`.
+The browser warns about the certificate, because openHAB creates it itself and makes a new one at each start of the add-on.
 The server listens only on `127.0.0.1`, so the web UI is not on the network.
 From another computer, open an SSH tunnel to the openHAB host, for example `ssh -L 8210:127.0.0.1:8210 openhab-host`.
 

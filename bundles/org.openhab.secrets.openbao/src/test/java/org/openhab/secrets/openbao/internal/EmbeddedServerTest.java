@@ -40,6 +40,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.openhab.secrets.openbao.internal.EmbeddedKeyTest.MemoryStorage;
 
@@ -60,6 +61,7 @@ class EmbeddedServerTest {
 
     private @TempDir @NonNullByDefault({}) Path folder;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+    private @NonNullByDefault({}) ServerIdentity identity;
     private @NonNullByDefault({}) HttpClient http;
     private @Nullable EmbeddedServer server;
     private int port;
@@ -96,8 +98,8 @@ class EmbeddedServerTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        http = new HttpClient();
-        http.start();
+        identity = ServerIdentity.create();
+        http = ServerIdentityTest.client(identity);
         port = freePortPair();
     }
 
@@ -138,7 +140,7 @@ class EmbeddedServerTest {
                 new EmbeddedServer.Environment(folder.resolve("openbao"), scheduler,
                         (uri, target) -> fail("no download"), "test", null),
                 storage, OpenBaoSettings.embedded(config), Objects.requireNonNull(System.getenv("OPENBAO_TEST_BAO")),
-                false, http, Clock.systemUTC(), recorder);
+                false, identity, http, Clock.systemUTC(), recorder);
         server = started;
         started.start();
         return recorder;
@@ -181,7 +183,7 @@ class EmbeddedServerTest {
     }
 
     private ContentResponse post(String path, @Nullable String token, String json) throws Exception {
-        return http.newRequest("http://127.0.0.1:" + port + "/v1/" + path).method("POST").headers(headers -> {
+        return http.newRequest("https://127.0.0.1:" + port + "/v1/" + path).method("POST").headers(headers -> {
             if (token != null) {
                 headers.put("X-Vault-Token", token);
             }
@@ -292,5 +294,30 @@ class EmbeddedServerTest {
             assertTrue(reason.contains("tries again"), reason);
             assertThrows(SocketTimeoutException.class, other::accept, "openHAB contacted the other program");
         }
+    }
+
+    @Test
+    void privateTlsKeyIsNotOnTheDiskWhileTheServerRuns() throws Exception {
+        Path directory = Files.createDirectories(folder.resolve("openbao"));
+        // left by a crash
+        Files.writeString(directory.resolve(BaoProcess.KEY_FILE), "old key");
+        MemoryStorage storage = new MemoryStorage(true);
+        OpenBaoStore store = start(storage).awaitReady();
+        assertTrue(Files.exists(directory.resolve(BaoProcess.CERTIFICATE_FILE)));
+        assertFalse(Files.exists(directory.resolve(BaoProcess.KEY_FILE)));
+
+        // OpenBao reads its files again on SIGHUP, which a terminal sends when it closes, and must keep the loaded key
+        long pid = Long.parseLong(Files.readString(directory.resolve("bao.pid")).trim());
+        if (!OS.WINDOWS.isCurrentOs()) {
+            assertEquals(0, new ProcessBuilder("kill", "-HUP", Long.toString(pid)).start().waitFor());
+            Thread.sleep(1000);
+        }
+        HttpClient second = ServerIdentityTest.client(identity);
+        try {
+            assertEquals(200, second.GET("https://127.0.0.1:" + port + "/v1/sys/health").getStatus());
+        } finally {
+            second.stop();
+        }
+        assertTrue(store.get(SecretName.parse("test/none")).isEmpty());
     }
 }

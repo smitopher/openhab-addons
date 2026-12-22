@@ -108,7 +108,7 @@ class OpenBaoSettingsTest {
         OpenBaoConfiguration config = new OpenBaoConfiguration();
         config.port = 8300;
         OpenBaoSettings settings = OpenBaoSettings.embedded(config);
-        assertEquals(URI.create("http://127.0.0.1:8300"), settings.serverUri());
+        assertEquals(URI.create("https://127.0.0.1:8300"), settings.serverUri());
         assertTrue(settings.isLoopback());
         assertEquals("openhab/router", settings.kvPath("router"));
         assertEquals("role", settings.withRoleId("role").roleId());

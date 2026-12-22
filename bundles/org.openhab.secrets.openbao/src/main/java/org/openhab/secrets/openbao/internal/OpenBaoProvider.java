@@ -21,7 +21,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
-import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
@@ -165,18 +164,23 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
             } else {
                 throw new IllegalArgumentException("The setting 'mode' must be 'external' or 'embedded'.");
             }
-            started = httpClients.create(sslContextFactory(checked.caCertificate()));
+            // null in external mode
+            ServerIdentity identity = OpenBaoConfiguration.MODE_EMBEDDED.equals(config.mode.trim())
+                    ? ServerIdentity.create()
+                    : null;
+            started = httpClients.create(
+                    identity != null ? identity.clientSslContextFactory() : sslContextFactory(checked.caCertificate()));
             if (checked.isLoopback()) {
-                // a proxy from the system properties would receive the token and the secrets of a plain http server
+                // a proxy from the system properties would receive the token and the secrets of a server on this host
                 ProxyConfiguration proxies = started.getProxyConfiguration();
                 List.copyOf(proxies.getProxies()).forEach(proxies::removeProxy);
             }
             OpenBaoClient client = new OpenBaoClient(started, checked.serverUri(), checked.namespace());
             String wrappingToken = config.wrappingToken.trim();
-            if (environment != null && OpenBaoConfiguration.MODE_EMBEDDED.equals(config.mode.trim())) {
+            if (environment != null && identity != null) {
                 initial = new Unavailable("The embedded OpenBao server is starting");
-                server = new EmbeddedServer(environment, storage, checked, config.baoPath, config.webUi, started, clock,
-                        new EmbeddedServer.Listener() {
+                server = new EmbeddedServer(environment, storage, checked, config.baoPath, config.webUi, identity,
+                        started, clock, new EmbeddedServer.Listener() {
                             @Override
                             public void ready(OpenBaoStore store) {
                                 setState(new Ready(store));
@@ -515,15 +519,6 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
         if (certificates.isEmpty()) {
             throw new CertificateException("The setting 'caCertificate' holds no PEM certificate.");
         }
-        KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
-        trustStore.load(null, null);
-        int index = 0;
-        for (Certificate certificate : certificates) {
-            trustStore.setCertificateEntry("ca" + index++, certificate);
-        }
-        SslContextFactory.Client factory = new SslContextFactory.Client();
-        factory.setTrustStore(trustStore);
-        factory.setEndpointIdentificationAlgorithm("HTTPS");
-        return factory;
+        return ServerIdentity.trustOnly(certificates);
     }
 }

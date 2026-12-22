@@ -54,7 +54,7 @@ class EmbeddedOpenBaoTest {
             int used = other.getLocalPort();
             // the API port, and the cluster port after it
             for (int port : new int[] { used, used - 1 }) {
-                BaoProcess process = new BaoProcess(folder, port, false);
+                BaoProcess process = new BaoProcess(folder, port, false, ServerIdentity.create());
                 IOException e = assertThrows(IOException.class,
                         () -> process.start(folder.resolve("missing"), exitCode -> fail("started")));
                 assertTrue(String.valueOf(e.getMessage()).startsWith("Another program uses the port "), e.getMessage());
@@ -95,10 +95,12 @@ class EmbeddedOpenBaoTest {
     void serverListensOnlyOnTheLoopbackAddressWithoutWebUi() {
         String config = BaoProcess.configuration(Path.of("/var/lib/openhab/openbao"), 8210, false);
         assertTrue(config.contains("address     = \"127.0.0.1:8210\""), config);
-        assertTrue(config.contains("cluster_addr  = \"http://127.0.0.1:8211\""), config);
+        assertTrue(config.contains("cluster_addr  = \"https://127.0.0.1:8211\""), config);
         assertTrue(config.contains("ui            = false"), config);
         assertTrue(config.contains("path    = \"/var/lib/openhab/openbao/data\""), config);
         assertFalse(config.contains("0.0.0.0"), config);
+        assertFalse(config.contains("tls_disable "), config);
+        assertTrue(config.contains("= \"/var/lib/openhab/openbao/server.key\""), config);
     }
 
     @Test

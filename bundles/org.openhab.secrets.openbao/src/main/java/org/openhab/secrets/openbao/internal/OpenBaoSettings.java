@@ -75,7 +75,7 @@ record OpenBaoSettings(URI serverUri, @Nullable String caCertificate, @Nullable 
         if (config.port < 1024 || config.port > 65534) {
             throw new IllegalArgumentException("The setting 'port' must be between 1024 and 65534.");
         }
-        return new OpenBaoSettings(URI.create("http://127.0.0.1:" + config.port), null, null, "",
+        return new OpenBaoSettings(URI.create("https://127.0.0.1:" + config.port), null, null, "",
                 mount(config.kvMount, "kvMount"), kvPathPrefix(config), mount(config.transitMount, "transitMount"),
                 segment(config.transitKey, "transitKey"));
     }
