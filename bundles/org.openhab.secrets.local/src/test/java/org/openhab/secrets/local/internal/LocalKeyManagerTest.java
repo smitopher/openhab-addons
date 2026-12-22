@@ -17,6 +17,7 @@ import static org.mockito.Mockito.*;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
@@ -146,5 +147,21 @@ class LocalKeyManagerTest {
 
         storage.values.put(LocalKeyStore.KEY_NAME, LocalKey.random().toBytes());
         assertNull(manager.getKeyState().setupCommand());
+    }
+
+    @Test
+    void namesTheServiceThatRunsThisOpenHab() {
+        String command = LocalKeyManager.setupCommand("0::/system.slice/openhab-test.service\n");
+        assertTrue(command.contains("/etc/systemd/system/openhab-test.service.d/"), command);
+        assertTrue(command.endsWith("sudo systemctl restart openhab-test\n"), command);
+        assertFalse(command.contains("openhab.service"), command);
+        assertTrue(command.contains("sudo test -e /etc/credstore.openhab/" + LocalKeyStore.KEY_NAME + " || head "),
+                command);
+
+        // no service, or a name that is not safe in a command
+        for (String controlGroup : List.of("", "0::/user.slice/session-3.scope\n",
+                "0::/system.slice/a$(id).service\n")) {
+            assertTrue(LocalKeyManager.setupCommand(controlGroup).endsWith("sudo systemctl restart openhab\n"));
+        }
     }
 }

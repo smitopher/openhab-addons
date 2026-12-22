@@ -13,7 +13,11 @@
 package org.openhab.secrets.local.internal;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -39,15 +43,25 @@ import org.slf4j.LoggerFactory;
 public class LocalKeyManager implements EncryptionKeyManager {
 
     private static final String SYSTEMD_BACKEND = "systemd-creds";
-    private static final String CREDENTIAL = "/etc/credstore.openhab/" + LocalKeyStore.KEY_NAME;
+    /**
+     * The control group of a service ends with the name of its unit, for example
+     * {@code 0::/system.slice/openhab.service}.
+     */
+    private static final Pattern SERVICE = Pattern.compile("/([A-Za-z0-9_.@-]+)\\.service$", Pattern.MULTILINE);
+    private static final Path CONTROL_GROUP = Path.of("/proc/self/cgroup");
+    private static final String DEFAULT_SERVICE = "openhab";
+    /**
+     * The arguments are the name of the key and the name of the service. Every openHAB on a host reads its key from the
+     * same folder, so
+     * the commands keep a key that is there already.
+     */
     private static final String SETUP_COMMAND = """
-            sudo mkdir -p /etc/credstore.openhab /etc/systemd/system/openhab.service.d
-            head -c 32 /dev/urandom | sudo systemd-creds encrypt --with-key=tpm2 --name=%1$s - %2$s
-            printf '[Service]\\nLoadCredentialEncrypted=%1$s:%2$s\\n' | sudo tee /etc/systemd/system/openhab.service.d/secrets-local.conf
+            sudo mkdir -p /etc/credstore.openhab /etc/systemd/system/%2$s.service.d
+            sudo test -e /etc/credstore.openhab/%1$s || head -c 32 /dev/urandom | sudo systemd-creds encrypt --with-key=tpm2 --name=%1$s - /etc/credstore.openhab/%1$s
+            printf '[Service]\\nLoadCredentialEncrypted=%1$s:/etc/credstore.openhab/%1$s\\n' | sudo tee /etc/systemd/system/%2$s.service.d/secrets-local.conf
             sudo systemctl daemon-reload
-            sudo systemctl restart openhab
-            """
-            .formatted(LocalKeyStore.KEY_NAME, CREDENTIAL);
+            sudo systemctl restart %2$s
+            """;
 
     static final String UNKNOWN_KEY = "that this host cannot open";
 
@@ -143,7 +157,26 @@ public class LocalKeyManager implements EncryptionKeyManager {
     }
 
     private @Nullable String setupCommand() {
-        return !keyStore.isWritable() && SYSTEMD_BACKEND.equals(keyStore.backendId()) ? SETUP_COMMAND : null;
+        return !keyStore.isWritable() && SYSTEMD_BACKEND.equals(keyStore.backendId()) ? setupCommand(readControlGroup())
+                : null;
+    }
+
+    /**
+     * Returns the commands for the service that runs this openHAB, because a host can run a second openHAB as another
+     * service.
+     */
+    static String setupCommand(String controlGroup) {
+        Matcher matcher = SERVICE.matcher(controlGroup);
+        return SETUP_COMMAND.formatted(LocalKeyStore.KEY_NAME, matcher.find() ? matcher.group(1) : DEFAULT_SERVICE);
+    }
+
+    private String readControlGroup() {
+        try {
+            return Files.readString(CONTROL_GROUP);
+        } catch (IOException e) {
+            logger.debug("Cannot read the name of the service from {}", CONTROL_GROUP, e);
+            return "";
+        }
     }
 
     private Optional<LocalKey> load() throws EncryptionKeyException {

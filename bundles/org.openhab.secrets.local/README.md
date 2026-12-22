@@ -88,7 +88,8 @@ If you still have the recovery key, restore it instead, because that keeps the v
 ## Read-Only Backend (`systemd-creds`)
 
 On Linux with a TPM, openHAB uses `systemd-creds` and cannot store the key itself, so root creates the key once.
-The Secrets page shows commands to copy, and these steps do the same:
+The Secrets page shows commands to copy, and these steps do the same.
+If your service has another name than `openhab`, use that name here. The commands on the page already contain it.
 
 ```shell
 sudo mkdir -p /etc/credstore.openhab
