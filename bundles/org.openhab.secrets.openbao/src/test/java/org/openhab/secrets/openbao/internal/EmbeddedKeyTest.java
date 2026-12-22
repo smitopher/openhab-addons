@@ -92,6 +92,13 @@ class EmbeddedKeyTest {
     }
 
     @Test
+    void clearedKeyDoesNotEncryptWithZeros() {
+        EmbeddedKey key = new EmbeddedKey(bytes(1));
+        key.clear();
+        assertThrows(EmbeddedException.class, () -> key.seal("state", new byte[] { 1, 2, 3 }));
+    }
+
+    @Test
     void damagedValueIsRefused() throws Exception {
         EmbeddedKey key = new EmbeddedKey(bytes(1));
         byte[] sealed = key.seal("state", new byte[] { 1, 2, 3 });

@@ -307,7 +307,7 @@ class EmbeddedServerTest {
         assertFalse(Files.exists(directory.resolve(BaoProcess.KEY_FILE)));
 
         // OpenBao reads its files again on SIGHUP, which a terminal sends when it closes, and must keep the loaded key
-        long pid = Long.parseLong(Files.readString(directory.resolve("bao.pid")).trim());
+        long pid = Long.parseLong(Files.readString(directory.resolve("bao.pid")).split(" ")[0]);
         if (!OS.WINDOWS.isCurrentOs()) {
             assertEquals(0, new ProcessBuilder("kill", "-HUP", Long.toString(pid)).start().waitFor());
             Thread.sleep(1000);

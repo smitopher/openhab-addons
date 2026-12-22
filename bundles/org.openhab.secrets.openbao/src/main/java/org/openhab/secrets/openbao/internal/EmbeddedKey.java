@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
+import java.security.InvalidKeyException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Optional;
@@ -59,6 +60,7 @@ class EmbeddedKey {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final byte[] key;
+    private boolean cleared;
 
     EmbeddedKey(byte[] key) {
         if (key.length != KEY_SIZE) {
@@ -157,7 +159,11 @@ class EmbeddedKey {
         }
     }
 
-    private Cipher cipher(int mode, byte[] iv, String purpose) throws GeneralSecurityException {
+    private synchronized Cipher cipher(int mode, byte[] iv, String purpose) throws GeneralSecurityException {
+        if (cleared) {
+            // the array holds zeros now, which would be a key that everybody knows
+            throw new InvalidKeyException("the key was cleared, because the add-on stops");
+        }
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(mode, new SecretKeySpec(key, "AES"), new GCMParameterSpec(TAG_BITS, iv));
         cipher.updateAAD((AAD_PREFIX + purpose).getBytes(StandardCharsets.UTF_8));
@@ -208,7 +214,8 @@ class EmbeddedKey {
     /**
      * Overwrites the key in memory. The key cannot be used afterwards.
      */
-    void clear() {
+    synchronized void clear() {
+        cleared = true;
         Arrays.fill(key, (byte) 0);
     }
 }

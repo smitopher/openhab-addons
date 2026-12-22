@@ -19,6 +19,7 @@ The add-on has two modes:
   openHAB finds a TPM or a Secure Enclave by itself.
   On other hosts, set a backend in Settings → System Services → Secrets Platform Storage, for example a YubiKey with `pkcs11`.
   The backend `software` is NOT SECURE: anyone with a copy of the user data can read every secret.
+  If you change to hardware later, [reset](#reset) the embedded server and enter the secrets again, because an older backup still opens the old ones.
   Without a backend, the add-on does not start.
 - **An OpenBao server with TLS** in external mode.
   openHAB accepts `http` only for a server on the same host.
@@ -100,6 +101,8 @@ So the value is not on the command line, in the console history or in a log.
 
 The setting `webUi` enables the OpenBao web UI at `https://127.0.0.1:8210/ui`.
 The browser warns about the certificate, because openHAB creates it itself and makes a new one at each start of the add-on.
+Before you log in, compare the SHA-256 fingerprint that the browser shows for the certificate with the one in the log of openHAB.
+If they differ, another program answers, so do not enter your password.
 The server listens only on `127.0.0.1`, so the web UI is not on the network.
 From another computer, open an SSH tunnel to the openHAB host, for example `ssh -L 8210:127.0.0.1:8210 openhab-host`.
 

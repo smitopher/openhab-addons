@@ -43,6 +43,7 @@ import org.slf4j.LoggerFactory;
 class EmbeddedServer {
 
     static final Duration RETRY_DELAY = Duration.ofSeconds(30);
+    private static final Duration STOP_WAIT = Duration.ofSeconds(2);
 
     /**
      * Learns whether the server can be used.
@@ -72,6 +73,8 @@ class EmbeddedServer {
     private final PlatformSecureStorage storage;
     private final OpenBaoSettings settings;
     private final String baoPath;
+    private final boolean webUi;
+    private final ServerIdentity identity;
     private final Clock clock;
     private final Listener listener;
     private final BaoProcess process;
@@ -90,6 +93,8 @@ class EmbeddedServer {
         this.storage = storage;
         this.settings = settings;
         this.baoPath = baoPath;
+        this.webUi = webUi;
+        this.identity = identity;
         this.clock = clock;
         this.listener = listener;
         int port = settings.serverUri().getPort();
@@ -117,8 +122,23 @@ class EmbeddedServer {
             key = null;
         }
         process.stop();
+        awaitRun();
         if (current != null) {
             current.clear();
+        }
+    }
+
+    /**
+     * Gives a running start the time to save the unseal key that OpenBao may just have returned. It ends soon, because
+     * the server is stopped. Only a download can take longer, and it needs no wait.
+     */
+    private void awaitRun() {
+        try {
+            if (runLock.tryLock(STOP_WAIT.toMillis(), TimeUnit.MILLISECONDS)) {
+                runLock.unlock();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -235,6 +255,7 @@ class EmbeddedServer {
             }
             // a key from other hardware must stop the start before the binary check downloads or writes anything
             EmbeddedOpenBao.checkKey(environment.directory(), current);
+            process.prepareFolder();
             Path program = new BaoBinary(environment.directory().resolve("bin"), environment.downloader(),
                     environment.platform()).resolve(baoPath, environment.pathVariable(), current);
             int started;
@@ -260,6 +281,10 @@ class EmbeddedServer {
                 listener.ready(store);
             }
             logger.info("The embedded OpenBao server is ready");
+            if (webUi) {
+                logger.info("The OpenBao web UI is at {}/ui. Before you log in, compare the SHA-256 fingerprint of its"
+                        + " certificate in the browser: {}", settings.serverUri(), identity.fingerprint());
+            }
             if (openBao.hasRecoveryKey()) {
                 logger.warn("The recovery key of the embedded OpenBao server was not shown yet. Run "
                         + "'openhab:openbao recovery' in the console once, and keep the key offline. Without it, "

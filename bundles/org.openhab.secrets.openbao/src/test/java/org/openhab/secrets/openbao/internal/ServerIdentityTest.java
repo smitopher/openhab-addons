@@ -103,6 +103,13 @@ class ServerIdentityTest {
     }
 
     @Test
+    void fingerprintHasTheFormatOfBrowsers() throws Exception {
+        String fingerprint = ServerIdentity.create().fingerprint();
+        assertTrue(fingerprint.matches("[0-9A-F]{2}(:[0-9A-F]{2}){31}"), fingerprint);
+        assertNotEquals(fingerprint, ServerIdentity.create().fingerprint());
+    }
+
+    @Test
     void clientAcceptsOnlyItsOwnServer(@TempDir Path folder) throws Exception {
         ServerIdentity own = ServerIdentity.create();
         AtomicInteger requests = new AtomicInteger();

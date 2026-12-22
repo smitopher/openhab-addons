@@ -13,6 +13,7 @@
 package org.openhab.secrets.openbao.internal;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -23,9 +24,12 @@ import java.nio.file.Path;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -61,6 +65,30 @@ class EmbeddedOpenBaoTest {
                 assertFalse(process.isRunning());
             }
         }
+    }
+
+    @Test
+    void stopsOnlyTheServerThatItLeftRunning() {
+        Path config = Path.of("/userdata/openbao/config.hcl");
+        Instant start = Instant.parse("2026-12-22T10:00:00Z");
+        String[] own = { "server", "-config=" + config };
+        assertTrue(BaoProcess.isOwnServer(info("/opt/bao", own, start.plusSeconds(3600)), config, start));
+        assertFalse(BaoProcess.isOwnServer(info("/opt/bao", new String[] { "server", "-config=/etc/bao.hcl" }, start),
+                config, start));
+        assertFalse(BaoProcess.isOwnServer(info("/usr/bin/vim", own, start), config, start));
+
+        // Windows does not tell the arguments of a process
+        assertTrue(BaoProcess.isOwnServer(info("bao.exe", null, start.plusMillis(20)), config, start));
+        assertFalse(BaoProcess.isOwnServer(info("bao.exe", null, start.plusSeconds(60)), config, start));
+        assertTrue(BaoProcess.isOwnServer(info("bao.exe", null, start), config, null));
+    }
+
+    private static ProcessHandle.Info info(String command, String @Nullable [] arguments, Instant start) {
+        ProcessHandle.Info info = mock(ProcessHandle.Info.class);
+        when(info.command()).thenReturn(Optional.of(command));
+        when(info.arguments()).thenReturn(Optional.ofNullable(arguments));
+        when(info.startInstant()).thenReturn(Optional.of(start));
+        return info;
     }
 
     @Test

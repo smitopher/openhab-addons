@@ -23,6 +23,7 @@ import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
+import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.SecureRandom;
 import java.security.cert.Certificate;
@@ -33,6 +34,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Date;
+import java.util.HexFormat;
 import java.util.List;
 
 import org.bouncycastle.asn1.x500.X500Name;
@@ -100,6 +102,14 @@ final class ServerIdentity {
 
     X509Certificate certificate() {
         return certificate;
+    }
+
+    /**
+     * @return the SHA-256 fingerprint of the certificate in the format that browsers show
+     */
+    String fingerprint() throws GeneralSecurityException {
+        return HexFormat.ofDelimiter(":").withUpperCase()
+                .formatHex(MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded()));
     }
 
     /**

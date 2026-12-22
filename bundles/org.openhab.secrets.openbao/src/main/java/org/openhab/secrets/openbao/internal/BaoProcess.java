@@ -31,6 +31,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -53,7 +54,9 @@ import org.slf4j.LoggerFactory;
 class BaoProcess {
 
     private static final Duration STOP_WAIT = Duration.ofSeconds(10);
+    private static final Duration START_TOLERANCE = Duration.ofSeconds(1);
     private static final String PID_FILE = "bao.pid";
+    private static final String CONFIG_ARGUMENT = "-config=";
     static final String CERTIFICATE_FILE = "server.crt";
     static final String KEY_FILE = "server.key";
 
@@ -86,31 +89,44 @@ class BaoProcess {
      * @throws IOException if the server cannot start, or if another program uses one of its ports
      */
     synchronized void start(Path program, Consumer<Integer> onExit) throws IOException, GeneralSecurityException {
+        prepareFolder();
         Files.createDirectories(directory.resolve("data"));
         stopLeftOver();
         requireFreePort(port);
         requireFreePort(port + 1);
-        restrictFolder(directory);
-        Path config = directory.resolve("config.hcl");
+        Path config = configFile();
         Files.writeString(config, configuration(directory, port, webUi), StandardCharsets.UTF_8);
 
         identity.writeCertificate(directory.resolve(CERTIFICATE_FILE));
         identity.writeKey(directory.resolve(KEY_FILE));
 
-        ProcessBuilder builder = new ProcessBuilder(program.toString(), "server", "-config=" + config);
+        ProcessBuilder builder = new ProcessBuilder(program.toString(), "server", CONFIG_ARGUMENT + config);
         builder.directory(directory.toFile());
         builder.redirectErrorStream(true);
         // the server needs no environment of openHAB, and BAO_ variables could change its settings
         builder.environment().keySet().removeIf(name -> name.startsWith("BAO_") || name.startsWith("VAULT_"));
         Process started = builder.start();
         process = started;
-        Files.writeString(directory.resolve(PID_FILE), Long.toString(started.pid()), StandardCharsets.US_ASCII);
+        Files.writeString(directory.resolve(PID_FILE), pidFileContent(started.toHandle()), StandardCharsets.US_ASCII);
         // a blocking read for the lifetime of the server, which would hold a thread of a shared pool
         Thread output = new Thread(() -> logOutput(started), "OH-openbao-output");
         output.setDaemon(true);
         output.start();
         started.onExit().thenAccept(exited -> onExit.accept(exited.exitValue()));
         logger.debug("Started OpenBao with PID {} on 127.0.0.1:{}", started.pid(), port);
+    }
+
+    /**
+     * Creates the data folder, which only the account that runs openHAB can open. This must happen before a program is
+     * downloaded into it, so that no other account can change the program.
+     */
+    void prepareFolder() throws IOException {
+        Files.createDirectories(directory);
+        restrictFolder(directory);
+    }
+
+    private Path configFile() {
+        return directory.resolve("config.hcl");
     }
 
     /**
@@ -207,23 +223,51 @@ class BaoProcess {
             return;
         }
         long pid;
+        @Nullable
+        Instant start;
         try {
-            pid = Long.parseLong(Files.readString(pidFile, StandardCharsets.US_ASCII).trim());
+            // older versions of the add-on wrote only the PID
+            String[] parts = Files.readString(pidFile, StandardCharsets.US_ASCII).trim().split(" ");
+            pid = Long.parseLong(parts[0]);
+            start = parts.length > 1 ? Instant.ofEpochMilli(Long.parseLong(parts[1])) : null;
         } catch (NumberFormatException e) {
             Files.delete(pidFile);
             return;
         }
         Optional<ProcessHandle> handle = ProcessHandle.of(pid);
-        // a PID can be reused, so only a bao process is stopped
-        if (handle.isPresent() && handle.get().isAlive() && isBao(handle.get())) {
+        // a PID can be reused, also by the OpenBao server of another program
+        if (handle.isPresent() && handle.get().isAlive() && isOwnServer(handle.get().info(), configFile(), start)) {
             logger.info("Stopping the OpenBao server with PID {} that an earlier start left running", pid);
             stop(handle.get());
         }
         Files.delete(pidFile);
     }
 
-    private static boolean isBao(ProcessHandle handle) {
-        Optional<String> command = handle.info().command();
+    private static String pidFileContent(ProcessHandle handle) {
+        return handle.pid() + handle.info().startInstant().map(start -> " " + start.toEpochMilli()).orElse("");
+    }
+
+    /**
+     * Checks whether a process is the server that an earlier start of this add-on left running.
+     *
+     * @param config the configuration file of the server
+     * @param start the recorded start time, or <code>null</code> if it is not known
+     */
+    static boolean isOwnServer(ProcessHandle.Info info, Path config, @Nullable Instant start) {
+        if (!isBao(info)) {
+            return false;
+        }
+        Optional<String[]> arguments = info.arguments();
+        if (arguments.isPresent()) {
+            return List.of(arguments.get()).contains(CONFIG_ARGUMENT + config);
+        }
+        // Windows does not tell the arguments. Linux does, and there the start time moves when the clock is set.
+        Instant actual = info.startInstant().orElse(null);
+        return start == null || actual == null || Duration.between(start, actual).abs().compareTo(START_TOLERANCE) <= 0;
+    }
+
+    private static boolean isBao(ProcessHandle.Info info) {
+        Optional<String> command = info.command();
         if (command.isEmpty()) {
             return false;
         }
