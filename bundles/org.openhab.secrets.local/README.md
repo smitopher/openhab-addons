@@ -19,7 +19,8 @@ On other hosts, open Settings → Secrets in the Main UI and choose a backend:
 - The backend `software` on a host without such hardware, for example a Raspberry Pi.
   It is NOT SECURE: the key is a file in `userdata/secrets`, and anyone with a copy of the user data can read every secret.
   It protects only a configuration that you share without the user data.
-  If you change to hardware later, make a new key on the Secrets page and enter the passwords of your Things again, because an older backup still opens the old key.
+  If you change to hardware later, make a new key on the Secrets page.
+  Also give your devices new passwords, because an older backup still opens the old key and the old passwords.
 
 The Secrets page shows the backend, the key and the next step.
 The recovery key, a restore and a reset need HTTPS or a browser on the openHAB host.

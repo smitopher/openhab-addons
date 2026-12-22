@@ -121,8 +121,8 @@ public class LocalConsoleCommand extends AbstractConsoleCommandExtension {
                     : "Recovery key: not shown yet. Run 'openhab:local " + RECOVERY + "' and keep the key offline.");
             if (state.exposed()) {
                 console.println("An older backup can still open this key, because the backend 'software' protected it"
-                        + " before. Run 'openhab:local " + RESET + "' to make a new key, and enter the passwords of"
-                        + " your Things again.");
+                        + " before. Run 'openhab:local " + RESET + "' to make a new key, and give your devices new"
+                        + " passwords, because the backup also opens the old ones.");
             }
         } else {
             console.println(state.writable()
