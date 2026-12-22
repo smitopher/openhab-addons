@@ -208,7 +208,10 @@ If somebody unwrapped the token first, openHAB logs an error, and you must revok
 
 ### Read-Only Backends (`systemd-creds`)
 
-openHAB cannot write to `systemd-creds`, so root seals the `secret_id`:
+openHAB cannot write to `systemd-creds`, so root seals the `secret_id`.
+Enter the address and the `role_id` first.
+The Main UI then shows the commands for your host under Settings → Secrets, and they ask for the `secret_id`.
+If the `bao` program is on the host, these commands do the same without showing you the `secret_id`:
 
 ```shell
 sudo install -d -m 0755 /etc/credstore.openhab
@@ -218,7 +221,14 @@ sudo systemctl edit openhab   # add: LoadCredentialEncrypted=org.openhab.secrets
 sudo systemctl restart openhab
 ```
 
-Then enter only the `role_id` in the settings of the add-on.
+### Test of the Connection
+
+When the add-on starts in external mode, it logs in to OpenBao and encrypts a test value with the Transit key.
+Settings → Secrets shows the problem if one of the two fails, and the add-on then tests again while the page asks for the state.
+
+OpenBao locks an AppRole for 15 minutes after five refused logins, for each client that uses the role.
+So openHAB waits 20 minutes before it repeats a login that OpenBao refused.
+To try at once, enter a new wrapping token, or restart openHAB after root sealed a new `secret_id`.
 
 ### Replace the `secret_id`
 

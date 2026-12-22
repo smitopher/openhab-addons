@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -258,16 +259,65 @@ class OpenBaoProviderTest {
         when(storage.getBackendId()).thenReturn("systemd-creds");
         when(storage.isWritable()).thenReturn(false);
         EncryptionKeyState notEnrolled = provider(properties()).getKeyState();
-        assertTrue(String.valueOf(notEnrolled.problem()).contains("not enrolled"), notEnrolled.toString());
+        assertNull(notEnrolled.problem());
         assertNull(notEnrolled.keyId());
-        // the commands create a key for the embedded server, which does not run
-        assertNull(notEnrolled.setupCommand());
+        String commands = String.valueOf(notEnrolled.setupCommand());
+        assertTrue(commands.contains("--name=" + OpenBaoProvider.STORAGE_NAME + " - "), commands);
+        assertTrue(commands.contains("Enter the secret_id"), commands);
 
         storeSecretId(FakeOpenBao.SECRET_ID);
         EncryptionKeyState enrolled = provider(properties()).getKeyState();
         assertNotNull(enrolled.keyId());
         assertNull(enrolled.problem());
         assertTrue(enrolled.recoveryKeyShown());
+    }
+
+    @Test
+    void reportsALoginThatTheExternalServerRefuses() throws Exception {
+        storeSecretId("wrong");
+        EncryptionKeyState state = provider(properties()).getKeyState();
+        assertNull(state.keyId());
+        assertNotNull(state.problem());
+        assertNull(state.setupCommand());
+
+        when(storage.getBackendId()).thenReturn("systemd-creds");
+        when(storage.isWritable()).thenReturn(false);
+        state = provider(properties()).getKeyState();
+        assertNotNull(state.problem());
+        assertNotNull(state.setupCommand(), "root replaces the secret_id");
+    }
+
+    @Test
+    void reportsAnExternalServerThatDoesNotAnswer() throws Exception {
+        storeSecretId(FakeOpenBao.SECRET_ID);
+        Map<String, Object> properties = properties();
+        try (ServerSocket unused = new ServerSocket(0)) {
+            properties.put("url", "http://127.0.0.1:" + unused.getLocalPort());
+        }
+        when(storage.getBackendId()).thenReturn("systemd-creds");
+        when(storage.isWritable()).thenReturn(false);
+        EncryptionKeyState state = provider(properties).getKeyState();
+        assertNull(state.keyId());
+        assertTrue(String.valueOf(state.problem()).contains("Cannot reach OpenBao"), state.toString());
+        assertNull(state.setupCommand(), "another secret_id does not help");
+    }
+
+    @Test
+    void reportsAnExternalServerThatCannotEncrypt() throws Exception {
+        storeSecretId(FakeOpenBao.SECRET_ID);
+        Map<String, Object> properties = properties();
+        properties.put("transitMount", "missing");
+        EncryptionKeyState state = provider(properties).getKeyState();
+        assertNull(state.keyId());
+        assertTrue(String.valueOf(state.problem()).contains("the encryption does not"), state.toString());
+    }
+
+    @Test
+    void anOldLoginAfterAFailedEnrollmentIsTestedToo() throws Exception {
+        storeSecretId("wrong");
+        Map<String, Object> properties = properties();
+        properties.put("wrappingToken", "wrap-already-used");
+        assertNotNull(provider(properties).getKeyState().problem());
     }
 
     @Test

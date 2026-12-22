@@ -35,6 +35,11 @@ import org.openhab.secrets.openbao.internal.OpenBaoClient.Token;
 @NonNullByDefault
 class AppRoleTokens {
 
+    /**
+     * How long openHAB does not repeat a login that OpenBao refused. By default, OpenBao locks the role for each client
+     * after five refused logins, and counts a refused login for 15 minutes.
+     */
+    static final Duration REFUSED_WAIT = Duration.ofMinutes(20);
     private static final Duration LOGIN_WAIT = Duration.ofSeconds(30);
 
     private final OpenBaoClient client;
@@ -45,6 +50,8 @@ class AppRoleTokens {
     private @Nullable Token token;
     private @Nullable Instant refreshAt;
     private @Nullable CompletableFuture<Token> login;
+    private @Nullable OpenBaoException refusal;
+    private Instant refusedUntil = Instant.MIN;
 
     AppRoleTokens(OpenBaoClient client, String roleId, String secretId, Clock clock) {
         this.client = client;
@@ -65,6 +72,10 @@ class AppRoleTokens {
             Instant refresh = refreshAt;
             if (current != null && (refresh == null || clock.instant().isBefore(refresh))) {
                 return current.value();
+            }
+            OpenBaoException refused = refusal;
+            if (refused != null && clock.instant().isBefore(refusedUntil)) {
+                throw new OpenBaoException(refused.getStatus(), String.valueOf(refused.getMessage()));
             }
             pending = login;
             if (pending == null) {
@@ -108,6 +119,8 @@ class AppRoleTokens {
                     long lease = result.lease().toMillis();
                     refreshAt = lease > 0 ? start.plusMillis(lease * 3 / 4) : null;
                 }
+                refusal = failure instanceof OpenBaoException e && e.isLoginRefused() ? e : null;
+                refusedUntil = start.plus(REFUSED_WAIT);
                 login = null;
             }
             if (result != null) {

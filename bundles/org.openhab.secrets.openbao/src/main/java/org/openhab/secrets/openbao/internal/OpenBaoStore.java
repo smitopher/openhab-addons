@@ -67,6 +67,13 @@ class OpenBaoStore {
     }
 
     /**
+     * Logs in, unless openHAB has a valid token.
+     */
+    void login() throws OpenBaoException {
+        tokens.token();
+    }
+
+    /**
      * Reads a field of a secret.
      *
      * @return the value, or an empty {@link Optional} if the secret or the field does not exist

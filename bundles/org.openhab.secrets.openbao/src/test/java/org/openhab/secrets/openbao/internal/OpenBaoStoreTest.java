@@ -180,21 +180,6 @@ class OpenBaoStoreTest {
     }
 
     @Test
-    void failedLoginIsNotCached() {
-        OpenBaoConfiguration config = new OpenBaoConfiguration();
-        config.url = server.uri().toString();
-        config.roleId = FakeOpenBao.ROLE_ID;
-        OpenBaoSettings settings = OpenBaoSettings.of(config);
-        OpenBaoClient client = new OpenBaoClient(httpClient, settings.serverUri(), null);
-        OpenBaoStore wrongSecret = new OpenBaoStore(client,
-                new AppRoleTokens(client, FakeOpenBao.ROLE_ID, "wrong", clock), settings);
-        OpenBaoException e = assertThrows(OpenBaoException.class, () -> wrongSecret.get(SecretName.parse("router")));
-        assertEquals(400, e.getStatus());
-        assertThrows(OpenBaoException.class, () -> wrongSecret.get(SecretName.parse("router")));
-        assertEquals(2, server.logins());
-    }
-
-    @Test
     void concurrentCallersShareOneLogin() throws Exception {
         server.putSecret("openhab/router", Map.of("value", "x"));
         CountDownLatch gate = new CountDownLatch(1);
@@ -300,5 +285,30 @@ class OpenBaoStoreTest {
     void ciphertextWithClosingBraceIsRefused() {
         server.ciphertextOverride = "vault:v1:abc}";
         assertThrows(OpenBaoException.class, () -> store.encrypt("pw".toCharArray(), "ctx"));
+    }
+
+    @Test
+    void aRefusedLoginIsNotRepeatedUntilOpenBaoForgetsIt() throws Exception {
+        AppRoleTokens tokens = new AppRoleTokens(new OpenBaoClient(httpClient, server.uri(), null), FakeOpenBao.ROLE_ID,
+                "wrong", clock);
+        for (int i = 0; i < 10; i++) {
+            OpenBaoException e = assertThrows(OpenBaoException.class, tokens::token);
+            assertEquals(400, e.getStatus());
+            assertTrue(e.isLoginRefused());
+        }
+        assertEquals(1, server.logins(), "OpenBao locks the role after five refused logins");
+        clock.advance(AppRoleTokens.REFUSED_WAIT);
+        assertThrows(OpenBaoException.class, tokens::token);
+        assertEquals(2, server.logins());
+    }
+
+    @Test
+    void aLoginThatFailedForAnotherReasonIsRepeatedAtOnce() throws Exception {
+        AppRoleTokens tokens = new AppRoleTokens(new OpenBaoClient(httpClient, server.uri(), null), FakeOpenBao.ROLE_ID,
+                FakeOpenBao.SECRET_ID, clock);
+        server.sealed = true;
+        assertThrows(OpenBaoException.class, tokens::token);
+        server.sealed = false;
+        assertNotNull(tokens.token());
     }
 }

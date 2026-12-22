@@ -100,8 +100,12 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     private final @Nullable OpenBaoSettings settings;
     private final @Nullable EmbeddedServer embedded;
     private final boolean embeddedMode;
+    private final ExecutorService executor;
+    private final Clock clock;
 
     private volatile @Nullable Future<?> enrollment;
+    /** Not null while the state is {@link Ready} in external mode */
+    private volatile @Nullable ServerCheck serverCheck;
 
     private volatile State state;
     private volatile boolean active = true;
@@ -115,10 +119,15 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
 
     /**
      * @param starting <code>true</code> if the state changes soon without help
+     * @param notEnrolled <code>true</code> if only the secret_id is missing
      */
-    private record Unavailable(String reason, boolean starting) implements State {
+    private record Unavailable(String reason, boolean starting, boolean notEnrolled) implements State {
         Unavailable(String reason) {
             this(reason, false);
+        }
+
+        Unavailable(String reason, boolean starting) {
+            this(reason, starting, false);
         }
     }
 
@@ -159,6 +168,8 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
             EmbeddedServer.@Nullable Environment environment) {
         this.storage = storage;
         this.configurationAdmin = configurationAdmin;
+        this.executor = executor;
+        this.clock = clock;
 
         OpenBaoConfiguration config = new Configuration(properties).as(OpenBaoConfiguration.class);
         embeddedMode = OpenBaoConfiguration.MODE_EMBEDDED.equals(config.mode.trim());
@@ -243,6 +254,9 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
         this.httpClient = started;
         this.state = initial;
         this.embedded = server;
+        if (!embeddedMode && initial instanceof Ready ready) {
+            startServerCheck(ready.store());
+        }
         if (enrollTask != null) {
             // submitted last, so that the task cannot see a state that the constructor still replaces
             enrollment = executor.submit(enrollTask);
@@ -258,6 +272,12 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
      */
     void setReadyListener(Runnable listener) {
         readyListener = listener;
+    }
+
+    private void startServerCheck(OpenBaoStore store) {
+        ServerCheck check = new ServerCheck(store, executor, clock);
+        serverCheck = check;
+        check.start();
     }
 
     private void notifyReady() {
@@ -346,19 +366,38 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     EncryptionKeyState getKeyState() {
         State current = state;
         EmbeddedServer server = embedded;
+        ServerCheck check = serverCheck;
+        if (current instanceof Ready && check != null) {
+            ServerCheck.Result result = check.getResult();
+            if (result == null) {
+                return new EncryptionKeyState(null, false, false, null, null, false, true);
+            }
+            String problem = result.problem();
+            if (problem != null) {
+                return new EncryptionKeyState(null, false, false, problem,
+                        result.loginRefused() ? enrollmentCommands() : null, false, false);
+            }
+        }
         if (current instanceof Ready ready) {
             return new EncryptionKeyState(keyId(ready.store().roleId()), server == null || !server.hasRecoveryKey(),
                     false, null, null, false, false);
         }
         if (current instanceof Unavailable unavailable && !unavailable.starting()) {
-            String commands = embeddedMode && isKeyMissing()
-                    ? SystemdCredentialSetup.getCommands(storage, EmbeddedKey.STORAGE_NAME, "secrets-openbao")
-                    : null;
+            String commands = null;
+            if (unavailable.notEnrolled()) {
+                commands = enrollmentCommands();
+            } else if (embeddedMode && isKeyMissing()) {
+                commands = SystemdCredentialSetup.getCommands(storage, EmbeddedKey.STORAGE_NAME, "secrets-openbao");
+            }
             // a missing key is a step that remains, and not a fault
             return new EncryptionKeyState(null, false, false, commands != null ? null : unavailable.reason(), commands,
                     false, false);
         }
         return new EncryptionKeyState(null, false, false, null, null, false, true);
+    }
+
+    private @Nullable String enrollmentCommands() {
+        return SystemdCredentialSetup.getCommandsForValue(storage, STORAGE_NAME, "secrets-openbao-login", "secret_id");
     }
 
     private boolean isKeyMissing() {
@@ -454,7 +493,8 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
             return new Unavailable(storage.isWritable()
                     ? "openHAB is not enrolled with OpenBao. Enter a wrapping token in the settings of the add-on."
                     : "openHAB is not enrolled with OpenBao. Seal the secret_id as the credential '" + STORAGE_NAME
-                            + "'.");
+                            + "'.",
+                    false, true);
         }
         byte[] bytes = loaded.get();
         String secretId;
@@ -505,8 +545,9 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     // still works.
     private void fallBack(String reason, OpenBaoClient client, OpenBaoSettings checked, Clock clock) {
         State stored = load(client, checked, clock);
-        if (stored instanceof Ready) {
+        if (stored instanceof Ready ready) {
             logger.warn("{}", fallBackWarning(reason));
+            startServerCheck(ready.store());
             setState(stored);
             notifyReady();
         } else {

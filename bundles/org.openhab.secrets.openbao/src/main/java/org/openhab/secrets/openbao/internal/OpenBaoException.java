@@ -47,4 +47,11 @@ class OpenBaoException extends SecretProviderException {
     int getStatus() {
         return status;
     }
+
+    /**
+     * @return <code>true</code> if this is the answer of OpenBao to a login with credentials that it does not accept
+     */
+    boolean isLoginRefused() {
+        return status == 400 || status == 403;
+    }
 }
