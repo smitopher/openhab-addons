@@ -59,6 +59,9 @@ In the editor, add the credential to the service, and then restart openHAB:
 LoadCredentialEncrypted=org.openhab.secrets.openbao.embedded:/etc/credstore.openhab/org.openhab.secrets.openbao.embedded
 ```
 
+If another program uses one of the two ports, for example a second openHAB on the same host, the add-on does not start OpenBao and reports the port.
+Choose another `port` in the settings then.
+
 ### The Recovery Key
 
 On the first start, openHAB keeps a copy of the unseal key as the recovery key.

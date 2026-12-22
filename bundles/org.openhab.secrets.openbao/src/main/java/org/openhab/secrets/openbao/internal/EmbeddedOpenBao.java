@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -122,10 +123,16 @@ class EmbeddedOpenBao {
     /**
      * Initializes or unseals the running server, and sets up the engines and the AppRole if needed.
      *
+     * @param isRunning whether the server that openHAB started still runs. If not, another program answers on its port.
      * @return the credentials of the AppRole for openHAB
      */
-    Credentials open(EmbeddedKey key) throws EmbeddedException, OpenBaoException, IOException {
+    Credentials open(EmbeddedKey key, BooleanSupplier isRunning)
+            throws EmbeddedException, OpenBaoException, IOException {
         int status = waitForServer();
+        if (!isRunning.getAsBoolean()) {
+            throw new OpenBaoException(OpenBaoException.NO_RESPONSE,
+                    "The embedded OpenBao server stopped during its start");
+        }
         Path stateFile = directory.resolve(STATE_FILE);
         State state;
         if (status == 501) {

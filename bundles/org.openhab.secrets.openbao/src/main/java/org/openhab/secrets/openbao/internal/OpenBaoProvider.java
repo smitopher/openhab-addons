@@ -184,6 +184,11 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
 
                             @Override
                             public void unavailable(String reason) {
+                                if (state instanceof Unavailable last && last.reason().equals(reason)) {
+                                    // each retry reports again, so only the first report is a warning
+                                    logger.debug("{}", reason);
+                                    return;
+                                }
                                 setState(OpenBaoProvider.this.unavailable(reason));
                             }
                         });

@@ -14,6 +14,9 @@ package org.openhab.secrets.openbao.internal;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -43,6 +46,21 @@ class EmbeddedOpenBaoTest {
         String config = BaoProcess.configuration(Path.of("/var/lib/openhab/openbao"), 8210, true);
         assertTrue(config.contains("ui            = true"), config);
         assertTrue(config.contains("address     = \"127.0.0.1:8210\""), config);
+    }
+
+    @Test
+    void startFailsIfAnotherProgramUsesAPort(@TempDir Path folder) throws Exception {
+        try (ServerSocket other = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            int used = other.getLocalPort();
+            // the API port, and the cluster port after it
+            for (int port : new int[] { used, used - 1 }) {
+                BaoProcess process = new BaoProcess(folder, port, false);
+                IOException e = assertThrows(IOException.class,
+                        () -> process.start(folder.resolve("missing"), exitCode -> fail("started")));
+                assertTrue(String.valueOf(e.getMessage()).startsWith("Another program uses the port "), e.getMessage());
+                assertFalse(process.isRunning());
+            }
+        }
     }
 
     @Test

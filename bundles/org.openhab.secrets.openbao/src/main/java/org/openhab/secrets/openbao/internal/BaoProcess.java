@@ -15,6 +15,8 @@ package org.openhab.secrets.openbao.internal;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -75,10 +77,13 @@ class BaoProcess {
      *
      * @param program the <code>bao</code> program
      * @param onExit called when the server stops, with its exit code
+     * @throws IOException if the server cannot start, or if another program uses one of its ports
      */
     synchronized void start(Path program, Consumer<Integer> onExit) throws IOException {
         Files.createDirectories(directory.resolve("data"));
         stopLeftOver();
+        requireFreePort(port);
+        requireFreePort(port + 1);
         restrictFolder(directory);
         Path config = directory.resolve("config.hcl");
         Files.writeString(config, configuration(directory, port, webUi), StandardCharsets.UTF_8);
@@ -154,6 +159,20 @@ class BaoProcess {
     // HCL takes forward slashes on Windows too, and a backslash would start an escape
     private static String hclString(Path path) {
         return path.toAbsolutePath().toString().replace('\\', '/').replace("\"", "\\\"");
+    }
+
+    /**
+     * The start fails if another program uses the port. Otherwise openHAB would send the unseal key and its login to
+     * that program, which can be the OpenBao server of another openHAB on this host.
+     */
+    private static void requireFreePort(int port) throws IOException {
+        try (ServerSocket socket = new ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))) {
+            // free
+        } catch (IOException e) {
+            throw new IOException("Another program uses the port " + port
+                    + " on 127.0.0.1, for example a second openHAB on this host. Stop it, or choose another port in the"
+                    + " settings of the add-on.", e);
+        }
     }
 
     private void stopLeftOver() throws IOException {

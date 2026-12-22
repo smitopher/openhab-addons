@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -275,5 +276,21 @@ class EmbeddedServerTest {
         String reason = other.unavailable.get(START_SECONDS, TimeUnit.SECONDS);
         assertTrue(reason.contains("other hardware"), reason);
         assertFalse(other.ready.isDone());
+    }
+
+    @Test
+    void sendsNothingToAnotherProgramOnItsPort() throws Exception {
+        MemoryStorage storage = new MemoryStorage(true);
+        start(storage).awaitReady();
+        Objects.requireNonNull(server).stop();
+
+        try (ServerSocket other = new ServerSocket(port, 5, InetAddress.getByName("127.0.0.1"))) {
+            other.setSoTimeout(3000);
+            Recorder second = start(storage);
+            String reason = second.unavailable.get(START_SECONDS, TimeUnit.SECONDS);
+            assertTrue(reason.contains("Another program uses the port " + port), reason);
+            assertTrue(reason.contains("tries again"), reason);
+            assertThrows(SocketTimeoutException.class, other::accept, "openHAB contacted the other program");
+        }
     }
 }

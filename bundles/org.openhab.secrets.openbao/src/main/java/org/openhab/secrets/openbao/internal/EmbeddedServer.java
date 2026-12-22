@@ -242,10 +242,11 @@ class EmbeddedServer {
                     return;
                 }
                 started = ++generation;
+                // before the start, so a failure of the start itself is reported and repeated too
+                mine = started;
                 process.start(program, exitCode -> exited(started, exitCode));
             }
-            mine = started;
-            Credentials credentials = openBao.open(current);
+            Credentials credentials = openBao.open(current, process::isRunning);
             OpenBaoClient client = openBao.client();
             OpenBaoStore store = new OpenBaoStore(client,
                     new AppRoleTokens(client, credentials.roleId(), credentials.secretId(), clock),
