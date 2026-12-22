@@ -54,19 +54,20 @@ class LocalKeyManagerTest {
 
     @Test
     void reportsTheStateWithoutCreatingAKey() throws Exception {
-        assertEquals(new EncryptionKeyState(null, false, true, null), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(null, false, true, null, null), manager.getKeyState());
         assertEquals(0, storage.stores);
 
         LocalKey key = store.loadOrCreate();
-        assertEquals(new EncryptionKeyState(key.id(), false, true, null), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(key.id(), false, true, null, null), manager.getKeyState());
         manager.takeRecoveryKey();
-        assertEquals(new EncryptionKeyState(key.id(), true, true, null), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(key.id(), true, true, null, null), manager.getKeyState());
     }
 
     @Test
     void reportsAKeyThatCannotBeOpenedAsAProblem() {
         storage.broken = true;
-        assertEquals(new EncryptionKeyState(null, false, true, "the TPM does not open it"), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(null, false, true, "the TPM does not open it", null),
+                manager.getKeyState());
         assertReason(Reason.UNAVAILABLE, manager::takeRecoveryKey);
     }
 
@@ -97,7 +98,7 @@ class LocalKeyManagerTest {
         verifyNoInteractions(componentContext);
 
         manager.restoreKey(recoveryKey, true);
-        assertEquals(new EncryptionKeyState(key.id(), true, true, null), manager.getKeyState());
+        assertEquals(new EncryptionKeyState(key.id(), true, true, null, null), manager.getKeyState());
         verify(componentContext).enableComponent(LocalEncryptionProvider.COMPONENT_NAME);
     }
 
@@ -131,5 +132,19 @@ class LocalKeyManagerTest {
         assertNotEquals(old.id(), state.keyId());
         assertFalse(state.recoveryKeyShown());
         verify(componentContext).enableComponent(LocalEncryptionProvider.COMPONENT_NAME);
+    }
+
+    @Test
+    void givesTheCommandForAMissingKeyOnlyForSystemd() throws Exception {
+        assertNull(manager.getKeyState().setupCommand());
+        storage.writable = false;
+        assertNull(manager.getKeyState().setupCommand());
+        storage.backendId = "systemd-creds";
+        String command = String.valueOf(manager.getKeyState().setupCommand());
+        assertTrue(command.contains("--name=" + LocalKeyStore.KEY_NAME + " - "));
+        assertTrue(command.contains("'[Service]\\nLoadCredentialEncrypted="), command);
+
+        storage.values.put(LocalKeyStore.KEY_NAME, LocalKey.random().toBytes());
+        assertNull(manager.getKeyState().setupCommand());
     }
 }

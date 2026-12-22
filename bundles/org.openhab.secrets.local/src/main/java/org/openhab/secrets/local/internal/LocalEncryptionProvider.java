@@ -50,8 +50,8 @@ public class LocalEncryptionProvider implements EncryptionProvider {
         this.keyStore = keyStore;
         try {
             keyStore.load().filter(key -> !keyStore.isRecoveryShown(key))
-                    .ifPresent(key -> logger.warn("Nobody saw the recovery key for local encryption yet. Run"
-                            + " 'openhab:local recovery' in the console, and keep the key offline. Without it, the"
+                    .ifPresent(key -> logger.warn("Nobody saw the recovery key for local encryption yet. Show it"
+                            + " in the Main UI under Settings, Secrets, and keep it offline. Without it, the"
                             + " encrypted values are lost when this host fails."));
         } catch (PlatformKeyException e) {
             logger.warn("Cannot open the key for local encryption: {}", e.getMessage());
@@ -85,7 +85,7 @@ public class LocalEncryptionProvider implements EncryptionProvider {
             // core reports only a reason in the status of the Thing, which does not say what to do
             if (reportedKeyIds.add(keyId)) {
                 logger.warn("The configuration has values that need the key {} for local encryption, but this host has"
-                        + " {}. Run 'openhab:local restore' in the console with the recovery key of {}, or encrypt the values again.",
+                        + " {}. Restore the recovery key of {} in the Main UI under Settings, Secrets, or encrypt the values again.",
                         keyId, key == null ? "no key" : "the key " + key.id(), keyId);
             }
             if (key == null) {

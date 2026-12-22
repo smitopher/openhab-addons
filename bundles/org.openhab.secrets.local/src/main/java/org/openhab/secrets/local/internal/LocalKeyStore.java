@@ -100,8 +100,8 @@ public class LocalKeyStore {
         }
         LocalKey key = LocalKey.random();
         store(key);
-        logger.info("Created the key {} for local encryption. Show its recovery key with 'openhab:local recovery' in"
-                + " the console, and keep it offline.", key.id());
+        logger.info("Created the key {} for local encryption. Show its recovery key in the Main UI under Settings,"
+                + " Secrets, and keep it offline.", key.id());
         return key;
     }
 

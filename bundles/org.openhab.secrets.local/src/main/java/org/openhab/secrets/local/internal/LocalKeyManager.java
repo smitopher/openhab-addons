@@ -38,6 +38,17 @@ import org.slf4j.LoggerFactory;
 @Component(service = { EncryptionKeyManager.class, LocalKeyManager.class })
 public class LocalKeyManager implements EncryptionKeyManager {
 
+    private static final String SYSTEMD_BACKEND = "systemd-creds";
+    private static final String CREDENTIAL = "/etc/credstore.openhab/" + LocalKeyStore.KEY_NAME;
+    private static final String SETUP_COMMAND = """
+            sudo mkdir -p /etc/credstore.openhab /etc/systemd/system/openhab.service.d
+            head -c 32 /dev/urandom | sudo systemd-creds encrypt --with-key=tpm2 --name=%1$s - %2$s
+            printf '[Service]\\nLoadCredentialEncrypted=%1$s:%2$s\\n' | sudo tee /etc/systemd/system/openhab.service.d/secrets-local.conf
+            sudo systemctl daemon-reload
+            sudo systemctl restart openhab
+            """
+            .formatted(LocalKeyStore.KEY_NAME, CREDENTIAL);
+
     static final String UNKNOWN_KEY = "that this host cannot open";
 
     private final Logger logger = LoggerFactory.getLogger(LocalKeyManager.class);
@@ -64,9 +75,10 @@ public class LocalKeyManager implements EncryptionKeyManager {
         try {
             Optional<LocalKey> key = keyStore.load();
             return new EncryptionKeyState(key.map(LocalKey::id).orElse(null),
-                    key.isPresent() && keyStore.isRecoveryShown(key.get()), keyStore.isWritable(), null);
+                    key.isPresent() && keyStore.isRecoveryShown(key.get()), keyStore.isWritable(), null,
+                    key.isPresent() ? null : setupCommand());
         } catch (PlatformKeyException e) {
-            return new EncryptionKeyState(null, false, keyStore.isWritable(), String.valueOf(e.getMessage()));
+            return new EncryptionKeyState(null, false, keyStore.isWritable(), String.valueOf(e.getMessage()), null);
         }
     }
 
@@ -128,6 +140,10 @@ public class LocalKeyManager implements EncryptionKeyManager {
         } catch (PlatformKeyException e) {
             return UNKNOWN_KEY;
         }
+    }
+
+    private @Nullable String setupCommand() {
+        return !keyStore.isWritable() && SYSTEMD_BACKEND.equals(keyStore.backendId()) ? SETUP_COMMAND : null;
     }
 
     private Optional<LocalKey> load() throws EncryptionKeyException {
