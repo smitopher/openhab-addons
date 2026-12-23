@@ -38,6 +38,7 @@ import org.openhab.core.secrets.EncryptionKeyManager;
 import org.openhab.core.secrets.EncryptionProvider;
 import org.openhab.core.secrets.PlatformSecureStorage;
 import org.openhab.core.secrets.SecretProvider;
+import org.openhab.core.secrets.SecretStoreUserManager;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceRegistration;
 import org.osgi.service.cm.ConfigurationAdmin;
@@ -76,8 +77,8 @@ class OpenBaoComponentTest {
         ArgumentCaptor<@Nullable Dictionary<String, ?>> properties = ArgumentCaptor.forClass(Dictionary.class);
         ArgumentCaptor<Object> service = ArgumentCaptor.forClass(Object.class);
         verify(bundleContext).registerService(services.capture(), service.capture(), properties.capture());
-        assertEquals(List.of(SecretProvider.class.getName(), EncryptionProvider.class.getName()),
-                List.of(services.getValue()));
+        assertEquals(List.of(SecretProvider.class.getName(), EncryptionProvider.class.getName(),
+                SecretStoreUserManager.class.getName()), List.of(services.getValue()));
         assertInstanceOf(OpenBaoProvider.class, service.getValue());
         Dictionary<String, ?> registered = properties.getValue();
         assertTrue(registered == null || registered.isEmpty(), "the settings must not become service properties");

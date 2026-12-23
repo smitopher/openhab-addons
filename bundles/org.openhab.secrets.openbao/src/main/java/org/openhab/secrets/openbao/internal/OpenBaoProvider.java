@@ -63,6 +63,7 @@ import org.openhab.core.secrets.PlatformSecureStorage;
 import org.openhab.core.secrets.SecretInfo;
 import org.openhab.core.secrets.SecretProvider;
 import org.openhab.core.secrets.SecretProviderException;
+import org.openhab.core.secrets.SecretStoreUserManager;
 import org.openhab.core.secrets.SystemdCredentialSetup;
 import org.osgi.service.cm.ConfigurationAdmin;
 import org.slf4j.Logger;
@@ -79,7 +80,7 @@ import org.slf4j.LoggerFactory;
  * @author Christopher Smith - Initial contribution
  */
 @NonNullByDefault
-class OpenBaoProvider implements SecretProvider, EncryptionProvider {
+class OpenBaoProvider implements SecretProvider, EncryptionProvider, SecretStoreUserManager {
 
     static final String CONFIGURATION_PID = "org.openhab.secrets.openbao";
     static final String PROVIDER_ID = "openbao";
@@ -88,6 +89,7 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
 
     private static final String HTTP_CLIENT_NAME = "openbao";
     private static final String THREAD_POOL_NAME = "openbao";
+    static final Pattern USER_NAME = Pattern.compile("[a-z0-9][a-z0-9._-]{0,63}");
     private static final long DOWNLOAD_TIMEOUT_SECONDS = 60;
     private static final Pattern PEM_CERTIFICATE = Pattern
             .compile("-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\\s]*)-----END CERTIFICATE-----");
@@ -448,13 +450,19 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider {
     }
 
     /**
-     * Sets the password of a person who logs in to the web UI of the embedded server.
-     *
-     * @throws EmbeddedException if the add-on does not run in embedded mode
+     * Sets the password of a person who logs in to the web UI of the embedded server. The administrator of an external
+     * server adds people there.
      */
-    void setUserPassword(String user, char[] password) throws SecretProviderException, EmbeddedException {
+    @Override
+    public void setUserPassword(String user, char[] password) throws SecretProviderException {
+        // the name becomes a part of the path of a request
+        if (!USER_NAME.matcher(user).matches()) {
+            throw new IllegalArgumentException(
+                    "A user name has up to 64 lowercase letters, digits, dots, hyphens and underscores, and starts with a letter or digit.");
+        }
         if (embedded == null) {
-            throw new EmbeddedException("The OpenBao add-on does not run in embedded mode. Add users on your server.");
+            throw new SecretProviderException(
+                    "The OpenBao add-on does not run in embedded mode. Add users on your server.");
         }
         store().setUserPassword(user, password);
     }

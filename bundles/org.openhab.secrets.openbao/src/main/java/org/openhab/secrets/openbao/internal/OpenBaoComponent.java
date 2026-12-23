@@ -24,6 +24,7 @@ import org.openhab.core.secrets.EncryptionKeyManager;
 import org.openhab.core.secrets.EncryptionProvider;
 import org.openhab.core.secrets.PlatformSecureStorage;
 import org.openhab.core.secrets.SecretProvider;
+import org.openhab.core.secrets.SecretStoreUserManager;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceRegistration;
 import org.osgi.service.cm.ConfigurationAdmin;
@@ -55,7 +56,8 @@ import org.slf4j.LoggerFactory;
 @Component(configurationPid = OpenBaoProvider.CONFIGURATION_PID, configurationPolicy = ConfigurationPolicy.OPTIONAL)
 public class OpenBaoComponent {
 
-    private static final String[] SERVICES = { SecretProvider.class.getName(), EncryptionProvider.class.getName() };
+    private static final String[] SERVICES = { SecretProvider.class.getName(), EncryptionProvider.class.getName(),
+            SecretStoreUserManager.class.getName() };
 
     private final Logger logger = LoggerFactory.getLogger(OpenBaoComponent.class);
 

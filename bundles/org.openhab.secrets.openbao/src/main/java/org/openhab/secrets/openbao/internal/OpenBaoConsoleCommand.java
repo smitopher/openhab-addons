@@ -18,7 +18,6 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -50,7 +49,6 @@ class OpenBaoConsoleCommand extends AbstractConsoleCommandExtension {
     static final String USER = "user";
     static final String RESET = "reset";
     static final String RESET_WORD = "RESET";
-    private static final Pattern USER_NAME = Pattern.compile("[a-z0-9][a-z0-9._-]{0,63}");
 
     private static final Character MASK = '*';
 
@@ -162,8 +160,9 @@ class OpenBaoConsoleCommand extends AbstractConsoleCommandExtension {
         console.println("Stored. Use it as ${SECRET:" + OpenBaoProvider.PROVIDER_ID + "/" + name + "}");
     }
 
-    private void user(String name, Console console) throws SecretProviderException, EmbeddedException, IOException {
-        if (!USER_NAME.matcher(name).matches()) {
+    private void user(String name, Console console) throws SecretProviderException, IOException {
+        // checked before the password is asked for
+        if (!OpenBaoProvider.USER_NAME.matcher(name).matches()) {
             console.println("A user name has up to 64 lowercase letters, digits, dots, hyphens and underscores.");
             return;
         }

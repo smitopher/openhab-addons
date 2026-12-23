@@ -111,7 +111,11 @@ If they differ, another program answers, so do not enter your password.
 The server listens only on `127.0.0.1`, so the web UI is not on the network.
 From another computer, open an SSH tunnel to the openHAB host, for example `ssh -L 8210:127.0.0.1:8210 openhab-host`.
 
-To log in, add a user in the console:
+To log in, you need a user of OpenBao.
+Select **Add a login** on the settings page of the add-on while the web UI runs.
+This needs HTTPS or a browser on the openHAB host, and it asks for your openHAB password.
+
+You can also add a user in the console:
 
 ```shell
 openhab:openbao user alice

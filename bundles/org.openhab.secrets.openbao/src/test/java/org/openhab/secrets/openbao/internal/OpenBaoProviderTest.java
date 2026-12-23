@@ -236,7 +236,10 @@ class OpenBaoProviderTest {
         assertEquals("s3cret", new String(provider.get("router").orElseThrow()));
         assertThrows(EmbeddedException.class, provider::takeRecoveryKey);
         assertThrows(EmbeddedException.class, provider::reset);
-        assertThrows(EmbeddedException.class, () -> provider.setUserPassword("alice", "x".toCharArray()));
+        assertThrows(SecretProviderException.class, () -> provider.setUserPassword("alice", "x".toCharArray()));
+        for (String name : new String[] { "", "Alice", "../approle/role/openhab", "alice/policies", ".alice" }) {
+            assertThrows(IllegalArgumentException.class, () -> provider.setUserPassword(name, "x".toCharArray()), name);
+        }
     }
 
     @Test
