@@ -46,7 +46,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Runs <code>bao server</code> for embedded mode. The server listens only on the loopback address and keeps its Raft
- * storage in the data folder, encrypted by OpenBao. The web UI is off.
+ * storage in the data folder, encrypted by OpenBao. It serves the web UI only if the setting is on.
  *
  * @author Christopher Smith - Initial contribution
  */

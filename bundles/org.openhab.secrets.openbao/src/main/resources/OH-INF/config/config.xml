@@ -81,13 +81,9 @@
 		</parameter>
 		<parameter name="webUi" type="boolean" groupName="embedded">
 			<label>Web UI</label>
-			<description>Serves the OpenBao web UI of the embedded server at https://127.0.0.1:&lt;port&gt;/ui, only on this
-				host. The browser warns about its certificate, which openHAB creates at each start.
-				From another computer, reach it
-				through an SSH tunnel. Log in with a user from 'openhab:openbao user'
-				in the console.</description>
+			<description>Serves the OpenBao web UI of the embedded server, only on this host. OpenBao restarts when you change
+				this setting.</description>
 			<default>false</default>
-			<advanced>true</advanced>
 		</parameter>
 
 		<parameter name="kvMount" type="text" groupName="engines">

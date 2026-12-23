@@ -104,6 +104,7 @@ So the value is not on the command line, in the console history or in a log.
 ### The Web UI
 
 The setting `webUi` enables the OpenBao web UI at `https://127.0.0.1:8210/ui`.
+While the web UI runs, the settings page of the add-on shows a link to it.
 The browser warns about the certificate, because openHAB creates it itself and makes a new one at each start of the add-on.
 Before you log in, compare the SHA-256 fingerprint that the browser shows for the certificate with the one in the log of openHAB.
 If they differ, another program answers, so do not enter your password.

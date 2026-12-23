@@ -28,6 +28,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -151,6 +152,10 @@ class EmbeddedServerTest {
     }
 
     private Recorder start(MemoryStorage storage) {
+        return start(storage, false);
+    }
+
+    private Recorder start(MemoryStorage storage, boolean webUi) {
         OpenBaoConfiguration config = new OpenBaoConfiguration();
         config.mode = OpenBaoConfiguration.MODE_EMBEDDED;
         config.port = port;
@@ -159,7 +164,7 @@ class EmbeddedServerTest {
                 new EmbeddedServer.Environment(folder.resolve("openbao"), scheduler,
                         (uri, target) -> fail("no download"), "test", null),
                 storage, OpenBaoSettings.embedded(config), Objects.requireNonNull(System.getenv("OPENBAO_TEST_BAO")),
-                false, identity, http, Clock.systemUTC(), recorder);
+                webUi, identity, http, Clock.systemUTC(), recorder);
         server = started;
         started.start();
         return recorder;
@@ -202,6 +207,20 @@ class EmbeddedServerTest {
         assertEquals("hunter2", new String(unsealed.get(name).orElseThrow()));
         assertEquals("pin", new String(unsealed.decrypt(ciphertext, "hue:bridge:1/password")));
         assertFalse(second.unavailable.isDone(), second.lastReason);
+    }
+
+    @Test
+    void webUiStartsAndStopsWithTheSetting() throws Exception {
+        MemoryStorage storage = new MemoryStorage(true);
+        String webUi = "https://127.0.0.1:" + port + "/ui/";
+        for (boolean on : new boolean[] { false, true, false }) {
+            start(storage, on).awaitReady();
+            ContentResponse response = http.GET(webUi);
+            assertEquals(on ? 200 : 404, response.getStatus());
+            assertEquals(on, response.getContentAsString().contains("<title>OpenBao</title>"));
+            Objects.requireNonNull(server).stop();
+            assertThrows(ExecutionException.class, () -> http.GET(webUi), "nothing answers after the stop");
+        }
     }
 
     private ContentResponse post(String path, @Nullable String token, String json) throws Exception {
