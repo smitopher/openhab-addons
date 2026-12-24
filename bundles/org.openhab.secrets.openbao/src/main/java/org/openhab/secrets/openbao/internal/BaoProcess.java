@@ -35,6 +35,7 @@ import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -105,8 +106,7 @@ class BaoProcess {
         ProcessBuilder builder = new ProcessBuilder(program.toString(), "server", CONFIG_ARGUMENT + config);
         builder.directory(directory.toFile());
         builder.redirectErrorStream(true);
-        // the server needs no environment of openHAB, and BAO_ variables could change its settings
-        builder.environment().keySet().removeIf(name -> name.startsWith("BAO_") || name.startsWith("VAULT_"));
+        removeVariables(builder.environment().keySet());
         Process started = builder.start();
         process = started;
         Files.writeString(directory.resolve(PID_FILE), pidFileContent(started.toHandle()), StandardCharsets.US_ASCII);
@@ -116,6 +116,15 @@ class BaoProcess {
         output.start();
         started.onExit().thenAccept(exited -> onExit.accept(exited.exitValue()));
         logger.debug("Started OpenBao with PID {} on 127.0.0.1:{}", started.pid(), port);
+    }
+
+    /**
+     * Removes the variables that the server must not get: BAO_ variables could change its settings, and the master
+     * password of the built-in encryption of openHAB is not for another process.
+     */
+    static void removeVariables(Set<String> names) {
+        names.removeIf(name -> name.startsWith("BAO_") || name.startsWith("VAULT_")
+                || "OPENHAB_SECRETS_PASSWORD".equals(name));
     }
 
     /**

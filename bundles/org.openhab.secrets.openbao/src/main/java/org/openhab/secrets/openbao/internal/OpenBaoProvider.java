@@ -366,23 +366,25 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider, SecretStore
      *         counts as shown.
      */
     EncryptionKeyState getKeyState() {
+        // hardware or the software backend seals the login of openHAB, and the unseal key of the embedded server
+        String protection = storage.getBackendId();
         State current = state;
         EmbeddedServer server = embedded;
         ServerCheck check = serverCheck;
         if (current instanceof Ready && check != null) {
             ServerCheck.Result result = check.getResult();
             if (result == null) {
-                return new EncryptionKeyState(null, false, false, null, null, false, true);
+                return new EncryptionKeyState(null, false, false, null, null, false, true, protection, null);
             }
             String problem = result.problem();
             if (problem != null) {
                 return new EncryptionKeyState(null, false, false, problem,
-                        result.loginRefused() ? enrollmentCommands() : null, false, false);
+                        result.loginRefused() ? enrollmentCommands() : null, false, false, protection, null);
             }
         }
         if (current instanceof Ready ready) {
             return new EncryptionKeyState(keyId(ready.store().roleId()), server == null || !server.hasRecoveryKey(),
-                    false, null, null, false, false);
+                    false, null, null, false, false, protection, null);
         }
         if (current instanceof Unavailable unavailable && !unavailable.starting()) {
             String commands = null;
@@ -393,9 +395,9 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider, SecretStore
             }
             // a missing key is a step that remains, and not a fault
             return new EncryptionKeyState(null, false, false, commands != null ? null : unavailable.reason(), commands,
-                    false, false);
+                    false, false, protection, null);
         }
-        return new EncryptionKeyState(null, false, false, null, null, false, true);
+        return new EncryptionKeyState(null, false, false, null, null, false, true, protection, null);
     }
 
     private @Nullable String enrollmentCommands() {

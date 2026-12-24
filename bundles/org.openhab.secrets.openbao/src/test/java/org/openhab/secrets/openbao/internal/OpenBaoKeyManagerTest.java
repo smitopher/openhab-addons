@@ -42,7 +42,8 @@ class OpenBaoKeyManagerTest {
 
     @Test
     void reportsTheStateOfTheProvider() {
-        EncryptionKeyState state = new EncryptionKeyState("b5cf0504", false, false, null, null, false, false);
+        EncryptionKeyState state = new EncryptionKeyState("b5cf0504", false, false, null, null, false, false, "cng",
+                null);
         when(provider.getId()).thenReturn("openbao");
         when(provider.getKeyState()).thenReturn(state);
         assertEquals("openbao", manager.getProviderId());
