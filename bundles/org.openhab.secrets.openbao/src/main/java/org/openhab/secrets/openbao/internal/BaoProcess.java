@@ -92,11 +92,15 @@ class BaoProcess {
      */
     synchronized void start(Path program, Consumer<Integer> onExit) throws IOException, GeneralSecurityException {
         prepareFolder();
-        Files.createDirectories(directory.resolve("data"));
         // Windows can take a moment to release the ports of a process that ended
         Duration wait = stopLeftOver() ? PORT_WAIT : Duration.ZERO;
         requireFreePort(port, wait);
         requireFreePort(port + 1, wait);
+        // after the ports are free, because a server that still runs would use the data
+        if (EmbeddedOpenBao.discardLostSetup(directory)) {
+            logger.info("openHAB stopped during the first start of OpenBao, so it starts again with an empty OpenBao");
+        }
+        Files.createDirectories(directory.resolve(EmbeddedOpenBao.DATA_FOLDER));
         Path config = configFile();
         Files.writeString(config, configuration(directory, port, webUi), StandardCharsets.UTF_8);
 
@@ -203,7 +207,7 @@ class BaoProcess {
                     mode      = "0600"
                   }
                 }
-                """.formatted(hclString(directory.resolve("data")), port,
+                """.formatted(hclString(directory.resolve(EmbeddedOpenBao.DATA_FOLDER)), port,
                 hclString(directory.resolve(CERTIFICATE_FILE)), hclString(directory.resolve(KEY_FILE)), port, port + 1,
                 webUi, hclString(directory.resolve(EmbeddedOpenBao.AUDIT_FILE)));
     }

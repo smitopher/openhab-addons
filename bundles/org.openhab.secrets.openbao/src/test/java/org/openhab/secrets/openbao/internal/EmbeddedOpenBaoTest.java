@@ -140,6 +140,29 @@ class EmbeddedOpenBaoTest {
     }
 
     @Test
+    void discardsTheDataOnlyIfItsKeysWereNeverSaved(@TempDir Path folder) throws Exception {
+        Path raft = Files.createDirectories(folder.resolve("data").resolve("raft")).resolve("raft.db");
+        Path state = folder.resolve(EmbeddedOpenBao.STATE_FILE);
+        Path marker = folder.resolve(EmbeddedOpenBao.MARKER_FILE);
+        Files.writeString(raft, "data");
+
+        // the state was deleted later: a backup of it can still open the data
+        assertFalse(EmbeddedOpenBao.discardLostSetup(folder));
+        assertTrue(Files.exists(raft));
+
+        Files.writeString(marker, "");
+        Files.writeString(state, "state");
+        assertFalse(EmbeddedOpenBao.discardLostSetup(folder));
+        assertTrue(Files.exists(raft));
+
+        Files.delete(state);
+        assertTrue(EmbeddedOpenBao.discardLostSetup(folder));
+        assertFalse(Files.exists(raft));
+        assertFalse(Files.exists(marker));
+        assertFalse(EmbeddedOpenBao.discardLostSetup(folder.resolve("missing")));
+    }
+
+    @Test
     void serverListensOnlyOnTheLoopbackAddressWithoutWebUi() {
         String config = BaoProcess.configuration(Path.of("/var/lib/openhab/openbao"), 8210, false);
         assertTrue(config.contains("address     = \"127.0.0.1:8210\""), config);

@@ -47,6 +47,7 @@ The add-on does everything that [Configure OpenBao](#configure-openbao) and [Enr
 1. On every start, it unseals OpenBao without a person.
 
 openHAB keeps the unseal key and the AppRole credentials in `userdata/openbao/state.sealed`.
+If openHAB stops during the first start before it has saved this file, the next start begins again with an empty OpenBao.
 A key in the platform secure storage encrypts that file, so the file is useless on other hardware, in a backup too.
 With a writable backend (`pkcs11`, `cng` or `secure-enclave`), the add-on creates that key on the first start.
 With `systemd-creds`, which is read-only, root seals the key once.

@@ -210,6 +210,61 @@ class EmbeddedServerTest {
     }
 
     @Test
+    void startsAgainIfTheKeysOfTheFirstStartWereNotSaved() throws Exception {
+        MemoryStorage storage = new MemoryStorage(true);
+        start(storage).awaitReady();
+        Path openbao = folder.resolve("openbao");
+        assertFalse(Files.exists(openbao.resolve(EmbeddedOpenBao.MARKER_FILE)));
+        Objects.requireNonNull(server).stop();
+
+        // what a stop between the answer of OpenBao and the save of its keys leaves
+        Files.delete(openbao.resolve(EmbeddedOpenBao.STATE_FILE));
+        Files.delete(openbao.resolve(EmbeddedOpenBao.RECOVERY_FILE));
+        Files.createFile(openbao.resolve(EmbeddedOpenBao.MARKER_FILE));
+
+        Recorder second = start(storage);
+        OpenBaoStore store = second.awaitReady();
+        assertFalse(second.unavailable.isDone(), second.lastReason);
+        store.put(SecretName.parse("test/router#password"), "hunter2".toCharArray());
+        assertTrue(Objects.requireNonNull(server).takeRecoveryKey().isPresent());
+        assertFalse(Files.exists(openbao.resolve(EmbeddedOpenBao.MARKER_FILE)));
+    }
+
+    @Test
+    void savesTheRecoveryKeyIfTheFirstStartStoppedBefore() throws Exception {
+        MemoryStorage storage = new MemoryStorage(true);
+        OpenBaoStore store = start(storage).awaitReady();
+        SecretName name = SecretName.parse("test/router#password");
+        store.put(name, "hunter2".toCharArray());
+        EmbeddedServer first = Objects.requireNonNull(server);
+        String recoveryKey = first.takeRecoveryKey().orElseThrow();
+        first.stop();
+        Files.createFile(folder.resolve("openbao").resolve(EmbeddedOpenBao.MARKER_FILE));
+
+        OpenBaoStore again = start(storage).awaitReady();
+        assertEquals("hunter2", new String(again.get(name).orElseThrow()));
+        assertEquals(recoveryKey, Objects.requireNonNull(server).takeRecoveryKey().orElseThrow());
+    }
+
+    @Test
+    void aStopDuringTheFirstStartNeedsNoReset() throws Exception {
+        MemoryStorage storage = new MemoryStorage(true);
+        Path marker = folder.resolve("openbao").resolve(EmbeddedOpenBao.MARKER_FILE);
+        start(storage);
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(START_SECONDS);
+        while (!Files.exists(marker) && System.nanoTime() < end) {
+            Thread.sleep(5);
+        }
+        assertTrue(Files.exists(marker));
+        Objects.requireNonNull(server).stop();
+
+        Recorder second = start(storage);
+        second.awaitReady();
+        assertFalse(second.unavailable.isDone(), second.lastReason);
+        assertTrue(Objects.requireNonNull(server).hasRecoveryKey());
+    }
+
+    @Test
     void webUiStartsAndStopsWithTheSetting() throws Exception {
         MemoryStorage storage = new MemoryStorage(true);
         String webUi = "https://127.0.0.1:" + port + "/ui/";

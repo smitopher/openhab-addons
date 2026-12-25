@@ -51,7 +51,8 @@ import com.google.gson.JsonParseException;
  * <li>On every start, it unseals OpenBao with the stored unseal key, without a person.</li>
  * </ul>
  * The root token is stored, encrypted, only until the setup finishes, so a setup that an openHAB stop interrupts
- * continues at the next start.
+ * continues at the next start. If openHAB stops before it has saved the keys, they are lost, but the server is still
+ * empty. Then the next start begins again with a new server.
  *
  * @author Christopher Smith - Initial contribution
  */
@@ -60,6 +61,9 @@ class EmbeddedOpenBao {
 
     static final String STATE_FILE = "state.sealed";
     static final String RECOVERY_FILE = "recovery.sealed";
+    /** Exists from the moment before OpenBao creates its keys until openHAB saved them */
+    static final String MARKER_FILE = "initializing";
+    static final String DATA_FOLDER = "data";
     static final String ROLE = "openhab";
     static final String POLICY = "openhab";
     static final String PEOPLE_POLICY = "people";
@@ -142,6 +146,7 @@ class EmbeddedOpenBao {
                             + " to start with an empty OpenBao.")));
         }
         String unsealKey = required(state.unsealKey, "unseal key");
+        finishInitialization(key, unsealKey);
         if (status != 200 && status != 429) {
             unseal(unsealKey);
         }
@@ -184,6 +189,9 @@ class EmbeddedOpenBao {
         // one key: the add-on needs every share to unseal, so more shares would only be more copies on one disk
         body.addProperty("secret_shares", 1);
         body.addProperty("secret_threshold", 1);
+        Path marker = directory.resolve(MARKER_FILE);
+        Files.deleteIfExists(marker);
+        EmbeddedKey.createOwnerOnly(marker);
         // the keys exist only in this answer, so a timeout would lose them. A new Raft node first waits for its
         // leader election, which takes about 10 seconds even on a fast host.
         Response response = client.send("PUT", "sys/init", null, body, INIT_TIMEOUT);
@@ -196,11 +204,38 @@ class EmbeddedOpenBao {
         state.rootToken = json == null ? null : OpenBaoClient.string(json, "root_token");
         // the state goes to disk before anything else, because the keys exist nowhere else
         save(key, stateFile, state);
-        key.writeFile(directory.resolve(RECOVERY_FILE), RECOVERY_PURPOSE,
-                required(state.unsealKey, "unseal key").getBytes(StandardCharsets.UTF_8));
         logger.info("Initialized the embedded OpenBao server. Show its recovery key in the Main UI under "
                 + "Settings, Secrets, and keep it offline.");
         return state;
+    }
+
+    /**
+     * Saves the recovery key, also if an earlier start stopped before that. The marker must be gone before anyone can
+     * store a secret, because {@link #discardLostSetup(Path)} deletes the data if the marker is there without a state.
+     */
+    private void finishInitialization(EmbeddedKey key, String unsealKey) throws EmbeddedException, IOException {
+        Path marker = directory.resolve(MARKER_FILE);
+        if (Files.exists(marker)) {
+            key.writeFile(directory.resolve(RECOVERY_FILE), RECOVERY_PURPOSE,
+                    unsealKey.getBytes(StandardCharsets.UTF_8));
+            Files.delete(marker);
+        }
+    }
+
+    /**
+     * Deletes the data of a server that openHAB initialized without saving its keys. Nobody can open this data, and
+     * it holds no secrets, because nothing can be stored before the keys are saved. The server must not run.
+     *
+     * @return <code>true</code> if there was such data
+     */
+    static boolean discardLostSetup(Path directory) throws IOException {
+        Path marker = directory.resolve(MARKER_FILE);
+        if (!Files.exists(marker) || Files.exists(directory.resolve(STATE_FILE))) {
+            return false;
+        }
+        deleteData(directory.resolve(DATA_FOLDER));
+        Files.delete(marker);
+        return true;
     }
 
     private void unseal(String unsealKey) throws OpenBaoException {
