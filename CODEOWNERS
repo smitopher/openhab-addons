@@ -350,6 +350,7 @@
 /bundles/org.openhab.binding.pjlinkdevice/ @nils
 /bundles/org.openhab.binding.playstation/ @FluBBaOfWard
 /bundles/org.openhab.binding.plclogo/ @falkena
+/bundles/org.openhab.binding.pleos/ @SePHTaN
 /bundles/org.openhab.binding.plex/ @aronbeurskens
 /bundles/org.openhab.binding.plivo/ @sarveshpatil-plivo
 /bundles/org.openhab.binding.plugwise/ @wborn
@@ -566,6 +567,7 @@
 /itests/org.openhab.binding.mqtt.ruuvigateway.tests/ @ssalonen
 /itests/org.openhab.binding.ntp.tests/ @marcelrv
 /itests/org.openhab.binding.systeminfo.tests/ @mherwege
+/itests/org.openhab.binding.threedprinter.tests/ @magx2
 /itests/org.openhab.binding.tradfri.tests/ @cweitkamp @kaikreuzer
 /itests/org.openhab.persistence.mapdb.tests/ @openhab/add-ons-maintainers
 

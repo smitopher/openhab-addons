@@ -14,7 +14,6 @@ package org.openhab.binding.amazonechocontrol.internal;
 
 import static org.eclipse.jetty.util.StringUtil.isNotBlank;
 import static org.openhab.binding.amazonechocontrol.internal.AmazonEchoControlBindingConstants.*;
-import static org.openhab.binding.amazonechocontrol.internal.AmazonEchoControlServlet.SERVLET_PATH;
 import static org.openhab.binding.amazonechocontrol.internal.util.Util.findIn;
 import static org.unbescape.html.HtmlEscape.escapeHtml4;
 
@@ -309,16 +308,18 @@ public class AmazonEchoControlServlet extends HttpServlet {
                 return;
             }
 
+            // A new device identity is also needed when the stored login cannot be verified, otherwise a
+            // broken session locks the user out of this page.
+            if ("/newdevice".equals(uriParts.request()) || "/newdevice/".equals(uriParts.request())) {
+                accountHandler.resetConnection(true);
+                resp.sendRedirect(uriParts.buildFor("/"));
+                return;
+            }
+
             if (connection.verifyLogin()) {
                 // handle commands
                 if ("/logout".equals(uriParts.request()) || "/logout/".equals(uriParts.request())) {
                     accountHandler.resetConnection(false);
-                    resp.sendRedirect(uriParts.buildFor("/"));
-                    return;
-                }
-                // handle commands
-                if ("/newdevice".equals(uriParts.request()) || "/newdevice/".equals(uriParts.request())) {
-                    accountHandler.resetConnection(true);
                     resp.sendRedirect(uriParts.buildFor("/"));
                     return;
                 }

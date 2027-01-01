@@ -35,6 +35,12 @@ public class PushSessionHandler implements Session.Listener {
     }
 
     @Override
+    public void onGoAway(@NonNullByDefault({}) Session session, @NonNullByDefault({}) GoAwayFrame frame) {
+        logger.debug("Session {} will be closed by the server, reason {}", session.hashCode(), frame.getError());
+        listener.onSessionGoAway(session.hashCode());
+    }
+
+    @Override
     public void onClose(@NonNullByDefault({}) Session session, @NonNullByDefault({}) GoAwayFrame frame,
             @NonNullByDefault({}) Callback callback) {
         logger.debug("Session {} closed, reason {}", session.hashCode(), frame.getError());
@@ -45,8 +51,8 @@ public class PushSessionHandler implements Session.Listener {
     @Override
     public void onFailure(@NonNullByDefault({}) Session session, @NonNullByDefault({}) Throwable failure,
             @NonNullByDefault({}) Callback callback) {
-        logger.warn("Session {} failed: {}", session.hashCode(), failure.getMessage());
-        listener.onSessionFailed(session.hashCode());
+        logger.debug("Session {} failed: {}", session.hashCode(), failure.toString());
+        listener.onSessionFailed(session.hashCode(), failure.toString());
         callback.succeeded();
     }
 
@@ -62,9 +68,11 @@ public class PushSessionHandler implements Session.Listener {
     }
 
     public interface Listener {
+        void onSessionGoAway(int sessionHashCode);
+
         void onSessionClosed(int sessionHashCode);
 
-        void onSessionFailed(int sessionHashCode);
+        void onSessionFailed(int sessionHashCode, String reason);
 
         void onSessionPingReceived();
     }

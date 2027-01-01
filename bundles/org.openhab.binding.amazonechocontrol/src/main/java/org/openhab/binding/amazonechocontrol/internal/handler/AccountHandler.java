@@ -68,7 +68,6 @@ import org.openhab.binding.amazonechocontrol.internal.dto.response.MusicProvider
 import org.openhab.binding.amazonechocontrol.internal.dto.response.SmartHomeTO;
 import org.openhab.binding.amazonechocontrol.internal.dto.response.WakeWordTO;
 import org.openhab.binding.amazonechocontrol.internal.dto.smarthome.JsonSmartHomeDevice;
-import org.openhab.binding.amazonechocontrol.internal.dto.smarthome.JsonSmartHomeGroups;
 import org.openhab.binding.amazonechocontrol.internal.dto.smarthome.SmartHomeBaseDevice;
 import org.openhab.binding.amazonechocontrol.internal.push.PushConnection;
 import org.openhab.binding.amazonechocontrol.internal.smarthome.SmartHomeDeviceStateGroupUpdateCalculator;
@@ -91,8 +90,6 @@ import org.slf4j.LoggerFactory;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonParseException;
 import com.google.gson.JsonSyntaxException;
 
 /**
@@ -149,6 +146,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
     private volatile boolean notificationPollSuspended = false;
 
     private final LinkedBlockingQueue<String> requestedDeviceUpdates = new LinkedBlockingQueue<>();
+    private final Set<@Nullable String> queriedSkillDeviceIds = new HashSet<>();
     private @Nullable SmartHomeDeviceStateGroupUpdateCalculator smartHomeDeviceStateGroupUpdateCalculator;
 
     private AccountHandlerConfig handlerConfig = new AccountHandlerConfig();
@@ -395,7 +393,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
                             pushConnection.close();
                         }
                     } else {
-                        updateStatus(ThingStatus.ONLINE);
+                        updateOnlineStatus();
                         if (pushConnection.getState() == CLOSED) {
                             pushConnection.open(connection.getRetailDomain(), connection.getAccessToken());
                         } else if (pushConnection.getState() == CONNECTED) {
@@ -410,6 +408,13 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
         } catch (RuntimeException e) { // this handler can be removed later, if we know that nothing else can fail.
             logger.error("check login fails with unexpected error", e);
         }
+    }
+
+    private void updateOnlineStatus() {
+        String pushFailure = pushConnection.getFailure();
+        // commands do not need the push connection, so the account stays ONLINE without it
+        updateStatus(ThingStatus.ONLINE,
+                pushFailure == null ? null : "@text/online.push-connection-failed [\"" + pushFailure + "\"]");
     }
 
     public void resetConnection(boolean newDevice) {
@@ -454,7 +459,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
         sessionStorage.put("sessionStorage", serializedStorage);
     }
 
-    private void checkLoginAndData() {
+    void checkLoginAndData() {
         long now = System.currentTimeMillis();
         synchronized (synchronizeConnection) {
             try {
@@ -652,7 +657,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
             refreshNotifications();
 
             // update account state
-            updateStatus(ThingStatus.ONLINE);
+            updateOnlineStatus();
 
             logger.debug("refresh data {} finished", getThing().getUID().getAsString());
         } catch (JsonSyntaxException e) {
@@ -978,9 +983,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
                         .post(connection.getAlexaServer() + "/nexus/v1/graphql").withContent(jsonQuery).withJson(true)
                         .syncSend(SmartHomeTO.class);
 
-                List<JsonSmartHomeDevice> smartHomeDevices = (networkDetails != null)
-                        ? networkDetails.getLegacySmartHomeDevices()
-                        : List.of();
+                List<JsonSmartHomeDevice> smartHomeDevices = networkDetails.getLegacySmartHomeDevices();
                 connection.setSmartHomeEndpointIds(networkDetails.getEndpointIdsByEntityId());
                 Map<String, SmartHomeBaseDevice> newJsonIdSmartHomeDeviceMapping = new HashMap<>();
                 for (JsonSmartHomeDevice smartHomeDevice : smartHomeDevices) {
@@ -1006,41 +1009,6 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
         }
 
         return List.of();
-    }
-
-    private void searchSmartHomeDevicesRecursive(@Nullable Object jsonNode, List<SmartHomeBaseDevice> devices) {
-        if (jsonNode instanceof Map) {
-            @SuppressWarnings({ "rawtypes", "unchecked" })
-            Map<String, Object> map = (Map) jsonNode;
-            if (map.containsKey("entityId") && map.containsKey("friendlyName") && map.containsKey("actions")) {
-                // device node found, create type element and add it to the results
-                JsonElement element = gson.toJsonTree(jsonNode);
-                JsonSmartHomeDevice shd = parseJson(element.toString(), JsonSmartHomeDevice.class);
-                if (shd != null) {
-                    devices.add(shd);
-                }
-            } else if (map.containsKey("applianceGroupName")) {
-                JsonElement element = gson.toJsonTree(jsonNode);
-                JsonSmartHomeGroups.SmartHomeGroup shg = parseJson(element.toString(),
-                        JsonSmartHomeGroups.SmartHomeGroup.class);
-                if (shg != null) {
-                    devices.add(shg);
-                }
-            } else {
-                map.values().forEach(value -> searchSmartHomeDevicesRecursive(value, devices));
-            }
-        }
-    }
-
-    // parser
-    private <T> @Nullable T parseJson(String json, Class<T> type) throws JsonSyntaxException, IllegalStateException {
-        try {
-            // gson.fromJson is non-null if json is non-null and not empty
-            return gson.fromJson(json, type);
-        } catch (JsonParseException | IllegalStateException e) {
-            logger.warn("Parsing json failed: {}", json, e);
-            throw e;
-        }
     }
 
     public void forceDelayedSmartHomeStateUpdate(String deviceId) {
@@ -1071,7 +1039,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
         deviceUpdates.forEach(this::updateSmartHomeState);
     }
 
-    private synchronized void updateSmartHomeState(@Nullable String deviceFilterId) {
+    synchronized void updateSmartHomeState(@Nullable String deviceFilterId) {
         try {
             logger.trace("updateSmartHomeState started with deviceFilterId={}", deviceFilterId);
             if (!connection.isLoggedIn()) {
@@ -1096,8 +1064,20 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
                     SmartHomeBaseDevice baseDevice = jsonIdSmartHomeDeviceMapping.get(id);
                     devicesToUpdate.addAll(SmartHomeDeviceHandler.getSupportedSmartHomeDevices(baseDevice, allDevices));
                 }
+                devicesToUpdate.stream().filter(device -> queriedSkillDeviceIds.contains(device.findId()))
+                        .forEach(targetDevices::add);
+                queriedSkillDeviceIds.clear();
                 smartHomeDeviceStateGroupUpdateCalculator.removeDevicesWithNoUpdate(devicesToUpdate);
-                targetDevices.addAll(devicesToUpdate);
+                Set<SmartHomeBaseDevice> skillDevices = new HashSet<>();
+                for (JsonSmartHomeDevice device : devicesToUpdate) {
+                    if (device.isSkillDevice()) {
+                        skillDevices.add(device);
+                        queriedSkillDeviceIds.add(device.findId());
+                    } else {
+                        targetDevices.add(device);
+                    }
+                }
+                connection.requestDeviceQuery(skillDevices);
                 if (targetDevices.isEmpty()) {
                     return;
                 }
@@ -1133,8 +1113,8 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
 
     @Override
     public void onPushConnectionStateChange(PushConnection.State state) {
-        if (!disposing && state == CLOSED) {
-            // force check of login
+        if (!disposing && (state == CLOSED || state == CONNECTED)) {
+            // force check of login, it also updates the status
             nextLoginCheck = 0;
         }
     }

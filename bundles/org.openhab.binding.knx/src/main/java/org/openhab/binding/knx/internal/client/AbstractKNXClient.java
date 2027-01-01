@@ -372,7 +372,7 @@ public abstract class AbstractKNXClient implements NetworkLinkListener, KNXClien
             };
             final String key = String.format("%2d/%1d/%3d  %s(%02d)", destination.getMainGroup(),
                     destination.getMiddleGroup(), destination.getSubGroup8(), type, event.getASDU().length);
-            commandExtensionData.unknownGA().compute(key, (k, v) -> v == null ? 1 : v + 1);
+            commandExtensionData.countUnknownGA(key);
         }
     }
 
@@ -458,12 +458,17 @@ public abstract class AbstractKNXClient implements NetworkLinkListener, KNXClien
             final var cemi = e.getFrame();
             if (!(cemi instanceof CemiTData)) {
                 final CEMILData f = (CEMILData) cemi;
-                final int ctrl = f.getPayload()[0] & 0xfc;
+                final byte[] payload = f.getPayload();
+                // Ignore frames which are too short to contain a service code. An exception must not be thrown here,
+                // as Calimero would remove this listener, and a closed link would not be noticed any more.
+                if (payload.length < 2) {
+                    return;
+                }
+                final int ctrl = payload[0] & 0xfc;
                 if (ctrl == 0) {
                     final KNXAddress dst = f.getDestination();
                     if (dst instanceof GroupAddress ga) {
                         if (dst.getRawAddress() != 0) {
-                            final byte[] payload = f.getPayload();
                             final int service = DataUnitBuilder.getAPDUService(payload);
                             if (service == SecureApplicationLayer.SecureService) {
                                 if (!openhabSecurity.groupKeys().containsKey(dst)) {
@@ -471,7 +476,7 @@ public abstract class AbstractKNXClient implements NetworkLinkListener, KNXClien
                                     final String key = String.format(
                                             "%2d/%1d/%3d  secure: missing group key, cannot decrypt", ga.getMainGroup(),
                                             ga.getMiddleGroup(), ga.getSubGroup8());
-                                    commandExtensionData.unknownGA().compute(key, (k, v) -> v == null ? 1 : v + 1);
+                                    commandExtensionData.countUnknownGA(key);
                                 }
                             }
                         }

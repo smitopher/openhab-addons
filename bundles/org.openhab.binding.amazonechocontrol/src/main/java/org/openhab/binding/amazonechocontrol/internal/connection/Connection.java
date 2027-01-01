@@ -33,6 +33,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -55,6 +56,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 
@@ -134,6 +136,7 @@ import com.google.gson.JsonObject;
  * @author Michael Geramb - Initial contribution
  * @author Jan N. Klug - Refactored to use jetty client, add {@link HttpRequestBuilder}
  * @author Jens Erat - Authorization code + PKCE login flow
+ * @author Jens Erat - Cross-domain session renewal
  */
 @NonNullByDefault
 public class Connection {
@@ -161,6 +164,8 @@ public class Connection {
     // The request builder holds this exact instance, so it must never be replaced, only cleared.
     private final CookieManager cookieManager = new CookieManager();
     private final HttpRequestBuilder requestBuilder;
+    private final ThrottlePause phoenixStatePause;
+    private final ThrottlePause graphQlStatePause;
     private @Nullable Date verifyTime;
     private volatile boolean closed = false;
     private long connectionRenewalTime = 0;
@@ -176,7 +181,7 @@ public class Connection {
     private final Map<Integer, TextWrapper> textToSpeeches = Collections.synchronizedMap(new LinkedHashMap<>());
     private final Map<Integer, TextWrapper> textCommands = Collections.synchronizedMap(new LinkedHashMap<>());
 
-    private final Map<Integer, Volume> volumes = Collections.synchronizedMap(new LinkedHashMap<>());
+    private final Map<String, Volume> volumes = Collections.synchronizedMap(new LinkedHashMap<>());
     private final Map<String, LinkedBlockingQueue<QueueObject>> devices = Collections
             .synchronizedMap(new LinkedHashMap<>());
     private final AtomicLong loginGeneration = new AtomicLong();
@@ -193,7 +198,13 @@ public class Connection {
     }
 
     public Connection(@Nullable Connection oldConnection, Gson gson, HttpClient httpClient) {
+        this(oldConnection, gson, httpClient, System::nanoTime);
+    }
+
+    Connection(@Nullable Connection oldConnection, Gson gson, HttpClient httpClient, LongSupplier nanoClock) {
         this.gson = gson;
+        this.phoenixStatePause = new ThrottlePause(nanoClock);
+        this.graphQlStatePause = new ThrottlePause(nanoClock);
 
         this.requestBuilder = new HttpRequestBuilder(httpClient, cookieManager, gson);
         if (oldConnection != null) {
@@ -284,7 +295,7 @@ public class Connection {
     }
 
     private void getCustomerProfile() throws ConnectionException {
-        if (this.customerName != null && this.loginData.getAccountCustomerId() != null) {
+        if (this.customerName != null) {
             logger.debug("Customer profile exists {} {}", this.customerName, this.loginData.getAccountCustomerId());
             return;
         }
@@ -303,6 +314,23 @@ public class Connection {
             String normalizedDomain = normalizeRetailDomain(userProfile.marketPlaceDomainName);
             this.loginData.setRetailDomain(normalizedDomain);
         }
+    }
+
+    /**
+     * The cookie domain of a host, e.g. {@code amazon.com} for {@code eu-api-alexa.amazon.com}: cookies are only
+     * accepted by hosts of their own domain, independent of the account's retail domain.
+     */
+    static String cookieDomainOf(String hostOrUrl) {
+        String host = hostOrUrl.trim().toLowerCase(Locale.ROOT);
+        try {
+            String uriHost = new URI(host).getHost();
+            if (uriHost != null) {
+                host = uriHost;
+            }
+        } catch (URISyntaxException ignored) {
+        }
+        int amazon = host.indexOf("amazon.");
+        return amazon < 0 ? AmazonEchoControlBindingConstants.DEFAULT_RETAIL_DOMAIN : host.substring(amazon);
     }
 
     static String normalizeRetailDomain(@Nullable String domainOrUrl) {
@@ -358,7 +386,9 @@ public class Connection {
                 return false;
             }
 
-            exchangeToken(getRetailDomain());
+            // The sign-in ran on www.amazon.com, so a fresh login starts with that cookie domain. A stored
+            // retail domain from an earlier session must not decide the domain of this login.
+            exchangeToken(AmazonEchoControlBindingConstants.DEFAULT_RETAIL_DOMAIN);
             // Check which is the owner domain
             UsersMeTO usersMeResponse = requestBuilder.get("https://alexa.amazon.com/api/users/me?platform=ios&version="
                     + AmazonEchoControlBindingConstants.API_VERSION).syncSend(UsersMeTO.class);
@@ -380,9 +410,12 @@ public class Connection {
                 logger.warn("Registering capabilities failed, HTTP/2 stream will not work");
             }
 
-            tryGetCustomerData();
             this.loginData.setDeviceName(registerAppResponse.success.extensions.deviceInfo.deviceName);
 
+            if (!verifyLogin()) {
+                logout(false);
+                return false;
+            }
             return true;
         } catch (Exception e) {
             logger.warn("Registering as app failed: {}", e.getMessage());
@@ -392,13 +425,15 @@ public class Connection {
     }
 
     private void exchangeToken(String cookieDomain) throws ConnectionException {
-        this.connectionRenewalTime = 0;
-        String cookiesJson = "{\"cookies\":{\"." + cookieDomain + "\":[]}}";
+        // Amazon answers the exchange for the domain asked for, so the request has to name the domain whose
+        // cookies are wanted - not the retail domain of the account.
+        String domain = normalizeRetailDomain(cookieDomain);
+        String cookiesJson = "{\"cookies\":{\"." + domain + "\":[]}}";
         String cookiesBase64 = Base64.getEncoder().encodeToString(cookiesJson.getBytes());
 
         String exchangePostData = "di.os.name=iOS" //
                 + "&app_version=" + AmazonEchoControlBindingConstants.API_VERSION //
-                + "&domain=." + getRetailDomain() //
+                + "&domain=." + domain //
                 + "&source_token=" + URLEncoder.encode(this.loginData.getRefreshToken(), StandardCharsets.UTF_8) //
                 + "&requested_token_type=auth_cookies" //
                 + "&source_token_type=refresh_token" //
@@ -408,21 +443,27 @@ public class Connection {
                 + "&app_name=Amazon%20Alexa" //
                 + "&di.os.version=" + AmazonEchoControlBindingConstants.DI_OS_VERSION;
 
-        String url = getRetailUrl() + "/ap/exchangetoken";
+        String url = retailUrlFor(domain) + "/ap/exchangetoken";
 
         ExchangeTokenTO exchangeToken = requestBuilder.post(url).withHeader("User-Agent", AUTH_USER_AGENT)
                 .withContent(exchangePostData).withHeader("Cookie", "").syncSend(ExchangeTokenTO.class);
 
         CookieStore cookieStore = cookieManager.getCookieStore();
-        exchangeToken.response.tokens.cookies
-                .forEach((domain, cookies) -> cookies.stream().map(cookie -> TOMapper.mapCookie(cookie, domain))
+        exchangeToken.response.tokens.cookies.forEach(
+                (responseDomain, cookies) -> cookies.stream().map(cookie -> TOMapper.mapCookie(cookie, responseDomain))
                         .forEach(httpCookie -> cookieStore.add(null, httpCookie)));
+    }
 
-        if (!verifyLogin()) {
-            throw new ConnectionException("Verify login failed after token exchange");
+    private String retailUrlFor(String cookieDomain) {
+        String retailUrl = getRetailUrl();
+        try {
+            String host = new URI(retailUrl).getHost();
+            if (host != null && cookieDomain.equals(normalizeRetailDomain(host))) {
+                return retailUrl;
+            }
+        } catch (URISyntaxException ignored) {
         }
-
-        this.connectionRenewalTime = renewalTime(System.currentTimeMillis(), EXPIRES_IN);
+        return "https://www." + cookieDomain;
     }
 
     public String getAccessToken() throws ConnectionException {
@@ -462,7 +503,23 @@ public class Connection {
             this.accessTokenRenewalTime = renewalTime(System.currentTimeMillis(), tokenResponse.expiresIn);
 
             if (System.currentTimeMillis() > this.connectionRenewalTime) {
-                exchangeToken(loginData.getRetailDomain());
+                String retailDomain = loginData.getRetailDomain();
+                String apiCookieDomain = cookieDomainOf(getAlexaServer());
+                exchangeToken(apiCookieDomain);
+                if (!verifyLogin()) {
+                    throw new ConnectionException("Verify login failed after token exchange");
+                }
+                // The session only counts as renewed once the API accepted the exchanged cookies.
+                this.connectionRenewalTime = renewalTime(System.currentTimeMillis(), EXPIRES_IN);
+                // Keep the retail cookies used by the activity and messaging channels alive as well. The session
+                // is already renewed, so a failure here must not take the account offline.
+                if (!apiCookieDomain.equals(retailDomain)) {
+                    try {
+                        exchangeToken(retailDomain);
+                    } catch (ConnectionException e) {
+                        logger.debug("Refreshing the cookies of '{}' failed: {}", retailDomain, e.getMessage());
+                    }
+                }
             }
         }
     }
@@ -679,17 +736,49 @@ public class Connection {
         smartHomeEndpointIdByEntityId = Map.copyOf(endpointIdByEntityId);
     }
 
+    /** Makes Amazon query the devices, because it answers state requests from a cache that can be days old. */
+    public void requestDeviceQuery(Set<SmartHomeBaseDevice> devices) {
+        List<String> endpointIds = List.copyOf(graphQlEndpointsOf(devices).keySet());
+        for (int from = 0; from < endpointIds.size(); from += GraphQlSmartHome.DEVICE_QUERIES_PER_REQUEST) {
+            List<String> batch = endpointIds.subList(from,
+                    Math.min(endpointIds.size(), from + GraphQlSmartHome.DEVICE_QUERIES_PER_REQUEST));
+            requestBuilder.post(getAlexaServer() + GraphQlSmartHome.PATH)
+                    .withContent(GraphQlSmartHome.deviceQueryRequest(batch)).retry(false).send(JsonObject.class)
+                    .whenComplete((response, e) -> logDeviceQuery(batch.size(), response, e));
+        }
+    }
+
+    private void logDeviceQuery(int devices, @Nullable JsonObject response, @Nullable Throwable e) {
+        if (response == null) {
+            logger.debug("Querying {} devices failed", devices, e);
+        } else if (GraphQlSmartHome.isDeviceQueryAccepted(response)) {
+            logger.debug("Amazon queries {} devices", devices);
+        } else {
+            logger.debug("Amazon refused to query {} devices", devices);
+        }
+    }
+
     public Map<String, JsonArray> getSmartHomeDeviceStatesJson(Set<SmartHomeBaseDevice> devices)
             throws ConnectionException {
+        if (!phoenixStatePause.isOver()) {
+            Map<String, String> readableByGraphQl = graphQlReadableEndpointsOf(devices);
+            if (readableByGraphQl.isEmpty()) {
+                throw new ConnectionException("Phoenix state requests are paused, because Amazon throttled them");
+            }
+            return getGraphQlStates(readableByGraphQl);
+        }
         Map<String, String> applianceIdByEndpointId = graphQlEndpointsOf(devices);
         try {
             return getPhoenixStates(devices, applianceIdByEndpointId.isEmpty());
         } catch (ConnectionException phoenixFailure) {
-            if (!isRejectedByAmazon(phoenixFailure) || applianceIdByEndpointId.isEmpty()) {
+            if (isThrottled(phoenixFailure)) {
+                phoenixStatePause.start();
+                applianceIdByEndpointId = graphQlReadableEndpointsOf(devices);
+            }
+            if (applianceIdByEndpointId.isEmpty() || !isRejectedByAmazon(phoenixFailure)) {
                 throw phoenixFailure;
             }
-            logger.debug("Phoenix state request failed with status {}, reading {} endpoints through GraphQL",
-                    phoenixFailure.getHttpStatus(), applianceIdByEndpointId.size());
+            logger.debug("Phoenix state request failed with status {}", phoenixFailure.getHttpStatus());
             try {
                 return getGraphQlStates(applianceIdByEndpointId);
             } catch (ConnectionException graphQlFailure) {
@@ -699,7 +788,11 @@ public class Connection {
         }
     }
 
-    private Map<String, String> graphQlEndpointsOf(Set<SmartHomeBaseDevice> devices) {
+    private Map<String, String> graphQlReadableEndpointsOf(Set<SmartHomeBaseDevice> devices) {
+        return graphQlEndpointsOf(devices.stream().filter(GraphQlSmartHome::canReadStateOf).toList());
+    }
+
+    private Map<String, String> graphQlEndpointsOf(Collection<SmartHomeBaseDevice> devices) {
         Map<String, String> endpointIdByEntityId = smartHomeEndpointIdByEntityId;
         Map<String, String> applianceIdByEndpointId = new HashMap<>();
         for (SmartHomeBaseDevice device : devices) {
@@ -715,7 +808,13 @@ public class Connection {
 
     private Map<String, JsonArray> getGraphQlStates(Map<String, String> applianceIdByEndpointId)
             throws ConnectionException {
-        List<String> endpointIds = List.copyOf(applianceIdByEndpointId.keySet());
+        if (!graphQlStatePause.isOver()) {
+            throw new ConnectionException("GraphQL state requests are paused, because Amazon throttled them");
+        }
+        logger.debug("Reading the states of {} endpoints through GraphQL", applianceIdByEndpointId.size());
+        List<String> endpointIds = new ArrayList<>(applianceIdByEndpointId.keySet());
+        // A throttled batch ends the read, so a fixed order would never reach the endpoints behind it.
+        Collections.shuffle(endpointIds);
         Map<String, JsonArray> statesByApplianceId = new HashMap<>();
         ConnectionException firstFailure = null;
         for (int from = 0; from < endpointIds.size(); from += GraphQlSmartHome.ENDPOINTS_PER_REQUEST) {
@@ -736,7 +835,10 @@ public class Connection {
                 } else {
                     firstFailure.addSuppressed(batchFailure);
                 }
-                if (HttpRequestBuilder.isThrottled(batchFailure.getHttpStatus(), batchFailure.getAmazonErrorType())) {
+                if (isThrottled(batchFailure)) {
+                    if (statesByApplianceId.isEmpty()) {
+                        graphQlStatePause.start();
+                    }
                     break;
                 }
             }
@@ -762,8 +864,11 @@ public class Connection {
     }
 
     private static boolean isRejectedByAmazon(ConnectionException failure) {
-        return failure.getHttpStatus() >= 400
-                && !HttpRequestBuilder.isThrottled(failure.getHttpStatus(), failure.getAmazonErrorType());
+        return failure.getHttpStatus() >= 400;
+    }
+
+    private static boolean isThrottled(ConnectionException failure) {
+        return HttpRequestBuilder.isThrottled(failure.getHttpStatus(), failure.getAmazonErrorType());
     }
 
     private Map<String, JsonArray> getPhoenixStates(Set<SmartHomeBaseDevice> devices, boolean retryClientErrors)
@@ -932,9 +1037,6 @@ public class Connection {
         try {
             JsonObject result = requestBuilder.put(url).withContent(json).retryClientErrors(graphQlRequest == null)
                     .syncSend(JsonObject.class);
-            if (result == null) {
-                return;
-            }
             JsonElement errors = result.get("errors");
             if (errors != null && errors.isJsonArray()) {
                 JsonArray errorList = errors.getAsJsonArray();
@@ -1215,9 +1317,7 @@ public class Connection {
         Lock lock = Objects.requireNonNull(locks.computeIfAbsent(TimerType.VOLUME, k -> new ReentrantLock()));
         lock.lock();
         try {
-            Volume volume = Objects.requireNonNull(volumes.computeIfAbsent(vol, k -> new Volume()));
-            volume.devices.add(device);
-            volume.volumes.add(vol);
+            volumes.put(device.serialNumber, new Volume(device, vol));
             // schedule a TTS only if it has not been scheduled before
             timers.computeIfAbsent(TimerType.VOLUME,
                     k -> scheduler.schedule(this::sendVolume, 500, TimeUnit.MILLISECONDS));
@@ -1231,23 +1331,35 @@ public class Connection {
         Lock lock = Objects.requireNonNull(locks.computeIfAbsent(TimerType.VOLUME, k -> new ReentrantLock()));
         lock.lock();
         try {
-            Iterator<Volume> iterator = volumes.values().iterator();
-            while (iterator.hasNext()) {
-                Volume volume = iterator.next();
-                try {
-                    List<DeviceTO> devices = volume.devices;
-                    if (!devices.isEmpty()) {
-                        executeSequenceCommandWithVolume(devices, null, Map.of(), volume.volumes, List.of());
-                    }
-                } catch (Exception e) {
-                    logger.warn("send volume fails with unexpected error", e);
-                }
-                iterator.remove();
+            // a shared request starts once one of its devices is free, so only devices with the same queue share one
+            synchronized (devices) {
+                volumes.values().stream().collect(Collectors.groupingBy(volume -> queuedSequenceNodes(volume.device())))
+                        .values().forEach(this::executeVolumes);
             }
         } finally {
+            volumes.clear();
             // the timer is done anyway immediately after we unlock
             timers.remove(TimerType.VOLUME);
             lock.unlock();
+        }
+    }
+
+    private List<QueueObject> queuedSequenceNodes(DeviceTO device) {
+        LinkedBlockingQueue<QueueObject> queueObjects = devices.get(device.serialNumber);
+        return queueObjects == null ? List.of() : List.copyOf(queueObjects);
+    }
+
+    private void executeVolumes(List<Volume> volumes) {
+        List<DeviceTO> devices = new ArrayList<>();
+        List<@Nullable Integer> levels = new ArrayList<>();
+        for (Volume volume : volumes) {
+            devices.add(volume.device());
+            levels.add(volume.level());
+        }
+        try {
+            executeSequenceCommandWithVolume(devices, null, Map.of(), levels, List.of());
+        } catch (Exception e) {
+            logger.warn("send volume fails with unexpected error", e);
         }
     }
 
@@ -1332,15 +1444,13 @@ public class Connection {
         queueObject.generation = generation;
         queueObject.deviceSerialNumbers = serialNumbers;
         queueObject.nodeToExecute = nodeToExecute;
-        List<String> serials = new ArrayList<>();
-        for (String serialNumber : serialNumbers) {
-            if (serialNumber != null) {
-                Objects.requireNonNull(this.devices.computeIfAbsent(serialNumber, k -> new LinkedBlockingQueue<>()))
+        synchronized (devices) {
+            for (String serialNumber : serialNumbers) {
+                Objects.requireNonNull(devices.computeIfAbsent(serialNumber, k -> new LinkedBlockingQueue<>()))
                         .offer(queueObject);
-                serials.add(serialNumber);
             }
         }
-        logger.debug("Added {} device(s) {} to queue", queueObject.hashCode(), serials);
+        logger.debug("Added {} device(s) {} to queue", queueObject.hashCode(), serialNumbers);
     }
 
     void handleExecuteSequenceNode() {
@@ -1766,9 +1876,7 @@ public class Connection {
         }
     }
 
-    private static class Volume {
-        public List<DeviceTO> devices = new ArrayList<>();
-        public List<@Nullable Integer> volumes = new ArrayList<>();
+    private record Volume(DeviceTO device, int level) {
     }
 
     private static class QueueObject {

@@ -13,6 +13,7 @@
 package org.openhab.binding.homeassistant.internal;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -25,6 +26,7 @@ import java.util.Set;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.HostAccess;
 import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Value;
 import org.graalvm.polyglot.proxy.ProxyExecutable;
@@ -42,6 +44,7 @@ import org.slf4j.LoggerFactory;
  * Centralizes all calls into python to ensure thread safety and a single cached context
  *
  * @author Cody Cutrer - Initial contribution
+ * @author Cody Cutrer - MQTT payload encoding
  */
 @NonNullByDefault
 @Component(service = HomeAssistantPythonBridge.class)
@@ -50,8 +53,8 @@ public class HomeAssistantPythonBridge {
     private final Logger logger = LoggerFactory.getLogger(HomeAssistantPythonBridge.class);
     private final Context context;
     private final Value newRawTemplateMeth, newCommandTemplateMeth, newValueTemplateMeth, renderCommandTemplateMeth,
-            renderValueTemplateMeth, renderCommandTemplateWithVariablesMeth, renderValueTemplateWithVariablesMeth,
-            parseTemporalStateMeth, processDiscoveryConfigMeth, listMeth;
+            renderValueTemplateMeth, renderCommandTemplateWithVariablesMeth, parseTemporalStateMeth,
+            processDiscoveryConfigMeth, listMeth, decodePayloadMeth, encodePayloadMeth;
 
     @Activate
     public HomeAssistantPythonBridge() {
@@ -63,7 +66,11 @@ public class HomeAssistantPythonBridge {
             File cachePath = Path.of(OpenHAB.getUserDataFolder(), "cache", "org.graalvm.polyglot").toFile();
             System.setProperty("polyglot.engine.userResourceCache", cachePath.getAbsolutePath());
         }
-        context = GraalPyResources.contextBuilder(vfs).logHandler(new LogHandler(logger))
+        // Templates come from MQTT messages, so they must not be able to use Java objects. GraalPy allows access to all
+        // public members by default, which includes reflection. Only the maps with the template variables and the
+        // elements of lists are needed.
+        HostAccess hostAccess = HostAccess.newBuilder().allowMapAccess(true).allowListAccess(true).build();
+        context = GraalPyResources.contextBuilder(vfs).allowHostAccess(hostAccess).logHandler(new LogHandler(logger))
                 .option("engine.WarnInterpreterOnly", "false").build();
 
         Value bindings = context.getBindings(PYTHON);
@@ -101,11 +108,12 @@ public class HomeAssistantPythonBridge {
                         def new_command_template(template):
                             return MqttCommandTemplate(template)
 
-                        def render_command_template(template, value, temporal_type=None):
+                        def render_command_template(template, value, raw, temporal_type=None):
+                            variables = None
                             if temporal_type is not None:
                                 parser = {"date": date, "datetime": datetime, "time": time}[temporal_type]
-                                return template.render(value=value, variables={"value": parser.fromisoformat(str(value))})
-                            return template.render(value=value)
+                                variables = {"value": parser.fromisoformat(str(value))}
+                            return render_command_template_with_variables(template, value, raw, variables)
 
                         def parse_temporal_state(payload, temporal_type):
                             try:
@@ -118,17 +126,32 @@ public class HomeAssistantPythonBridge {
                                 value = value.time()
                             return value.isoformat()
 
-                        def render_command_template_with_variables(template, value, variables):
-                            return template.render(value=value, variables=variables)
+                        def render_command_template_with_variables(template, value, raw, variables):
+                            result = template.render(value=value, variables=variables)
+                            if raw:
+                                return result.decode("latin-1") if isinstance(result, bytes) else None
+                            return result
 
                         def new_value_template(template):
                             return MqttValueTemplate(template)
 
-                        def render_value_template(template, payload, default):
-                            return template.render_with_possible_json_value(payload=payload, default=default)
+                        def render_value_template(template, payload, default, raw, variables=None):
+                            if raw:
+                                payload = payload.encode("latin-1")
+                            result = template.render_with_possible_json_value(payload=payload, default=default, variables=variables)
+                            return result.decode("latin-1") if isinstance(result, (bytes, bytearray)) else result
 
-                        def render_value_template_with_variables(template, payload, default, variables):
-                            return template.render_with_possible_json_value(payload=payload, default=default, variables=variables)
+                        def decode_payload(payload, encoding):
+                            try:
+                                return payload.encode("latin-1").decode(encoding)
+                            except (LookupError, UnicodeError):
+                                return None
+
+                        def encode_payload(payload, encoding):
+                            try:
+                                return payload.encode(encoding).decode("latin-1")
+                            except (LookupError, UnicodeError):
+                                return None
                         """);
 
         newRawTemplateMeth = bindings.getMember("new_raw_template");
@@ -137,7 +160,8 @@ public class HomeAssistantPythonBridge {
         renderCommandTemplateWithVariablesMeth = bindings.getMember("render_command_template_with_variables");
         newValueTemplateMeth = bindings.getMember("new_value_template");
         renderValueTemplateMeth = bindings.getMember("render_value_template");
-        renderValueTemplateWithVariablesMeth = bindings.getMember("render_value_template_with_variables");
+        decodePayloadMeth = bindings.getMember("decode_payload");
+        encodePayloadMeth = bindings.getMember("encode_payload");
         parseTemporalStateMeth = bindings.getMember("parse_temporal_state");
         processDiscoveryConfigMeth = bindings.getMember("process_discovery_config");
         listMeth = bindings.getMember("list");
@@ -151,12 +175,9 @@ public class HomeAssistantPythonBridge {
         return newCommandTemplateMeth.execute(template);
     }
 
-    public String renderCommandTemplate(Value template, Object value) {
-        return renderCommandTemplateMeth.execute(template, value).asString();
-    }
-
-    String renderTemporalCommandTemplate(Value template, Object value, String temporalType) {
-        return renderCommandTemplateMeth.execute(template, value, temporalType).asString();
+    @Nullable
+    Object renderCommandTemplate(Value template, Object value, boolean raw, @Nullable String temporalType) {
+        return commandResult(renderCommandTemplateMeth.execute(template, value, raw, temporalType), raw);
     }
 
     public @Nullable String parseTemporalState(String payload, String temporalType) {
@@ -164,21 +185,41 @@ public class HomeAssistantPythonBridge {
         return parsed.isNull() ? null : parsed.asString();
     }
 
-    public String renderCommandTemplate(Value template, Object value, Map<String, @Nullable Object> variables) {
-        return renderCommandTemplateWithVariablesMeth.execute(template, value, variables).asString();
+    @Nullable
+    Object renderCommandTemplate(Value template, Object value, boolean raw, Map<String, @Nullable Object> variables) {
+        return commandResult(renderCommandTemplateWithVariablesMeth.execute(template, value, raw, variables), raw);
+    }
+
+    private static @Nullable Object commandResult(Value result, boolean raw) {
+        if (result.isNull()) {
+            return null;
+        }
+        // Python uses Latin-1 to carry verified bytes through the polyglot string API.
+        String text = result.asString();
+        return raw ? text.getBytes(StandardCharsets.ISO_8859_1) : text;
     }
 
     public Value newValueTemplate(Value template) {
         return newValueTemplateMeth.execute(template);
     }
 
-    public String renderValueTemplate(Value template, Object payload, String defaultValue) {
-        return renderValueTemplateMeth.execute(template, payload, defaultValue).asString();
+    String renderValueTemplate(Value template, Object payload, String defaultValue, boolean raw) {
+        return renderValueTemplateMeth.execute(template, payload, defaultValue, raw).asString();
     }
 
-    public String renderValueTemplate(Value template, Object payload, String defaultValue,
+    @Nullable
+    String decodePayload(String payload, String encoding) {
+        return decodePayloadMeth.execute(payload, encoding).asString();
+    }
+
+    @Nullable
+    String encodePayload(String payload, String encoding) {
+        return encodePayloadMeth.execute(payload, encoding).asString();
+    }
+
+    String renderValueTemplate(Value template, Object payload, String defaultValue, boolean raw,
             Map<String, @Nullable Object> variables) {
-        return renderValueTemplateWithVariablesMeth.execute(template, payload, defaultValue, variables).asString();
+        return renderValueTemplateMeth.execute(template, payload, defaultValue, raw, variables).asString();
     }
 
     public List<MqttComponentConfig> processDiscoveryConfig(String topic, String payload) {

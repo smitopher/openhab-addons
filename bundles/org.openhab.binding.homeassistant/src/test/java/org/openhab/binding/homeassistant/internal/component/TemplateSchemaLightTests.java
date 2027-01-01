@@ -14,6 +14,7 @@ package org.openhab.binding.homeassistant.internal.component;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.mockito.Mockito.verify;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
@@ -91,6 +92,38 @@ public class TemplateSchemaLightTests extends AbstractComponentTests {
         // OnOff commands should route to the correct topic
         sendCommand(component, Light.COLOR_CHANNEL_ID, OnOffType.OFF);
         assertPublished("zigbee2mqtt/light/set/state", "off");
+    }
+
+    @Test
+    public void testHueAndSaturation() {
+        var component = discoverColorLight("{{ hue }},{{ sat }},{{ (hue / 2) | round(1) }},{{ sat | int }}");
+
+        sendCommand(component, Light.COLOR_CHANNEL_ID, new HSBType("121,50,100"));
+        assertPublished("light/set", "121.0,50.0,60.5,50");
+    }
+
+    @Test
+    public void testCommandTemplateCannotCallJavaMethods() {
+        var component = discoverColorLight("{{ hue.getClass().getName() }}");
+
+        sendCommand(component, Light.COLOR_CHANNEL_ID, new HSBType("121,50,100"));
+        assertNothingPublished("light/set");
+    }
+
+    private AbstractComponent<?> discoverColorLight(String commandOnTemplate) {
+        var component = discoverComponent(configTopicToMqtt(CONFIG_TOPIC), """
+                {
+                    "schema": "template",
+                    "command_topic": "light/set",
+                    "command_on_template": "%s",
+                    "command_off_template": "off",
+                    "red_template": "0",
+                    "green_template": "0",
+                    "blue_template": "0"
+                }
+                """.formatted(commandOnTemplate));
+        linkAllChannels(component);
+        return component;
     }
 
     @Test
@@ -203,6 +236,28 @@ public class TemplateSchemaLightTests extends AbstractComponentTests {
         assertPublished("zigbee2mqtt/light/set/state", "off");
         sendCommand(component, Light.SWITCH_CHANNEL_ID, OnOffType.ON);
         assertPublished("zigbee2mqtt/light/set/state", "on");
+    }
+
+    @Test
+    public void testRawCommandTemplates() {
+        var component = discoverComponent(configTopicToMqtt(CONFIG_TOPIC), """
+                {
+                    "schema": "template",
+                    "encoding": "",
+                    "command_topic": "light/set",
+                    "qos": 1,
+                    "retain": true,
+                    "command_on_template": "b'\\\\xff'",
+                    "command_off_template": "off"
+                }
+                """);
+        linkAllChannels(component);
+
+        sendCommand(component, Light.SWITCH_CHANNEL_ID, OnOffType.OFF);
+        assertNothingPublished("light/set");
+
+        sendCommand(component, Light.SWITCH_CHANNEL_ID, OnOffType.ON);
+        verify(bridgeConnection).publish("light/set", new byte[] { (byte) 0xff }, 1, true);
     }
 
     @Override
