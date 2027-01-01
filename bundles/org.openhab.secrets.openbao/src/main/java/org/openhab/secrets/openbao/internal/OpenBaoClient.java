@@ -16,6 +16,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -234,6 +235,25 @@ class OpenBaoClient {
             throw response.failure("unwrap the wrapping token, which may be expired or already used");
         }
         return string(response.data(), "secret_id");
+    }
+
+    /**
+     * Extends the life of a token.
+     *
+     * @param token the token
+     * @return the new remaining time, or an empty {@link Optional} if OpenBao does not extend this token
+     * @throws OpenBaoException if OpenBao is not available
+     */
+    Optional<Duration> renewSelf(String token) throws OpenBaoException {
+        Response response = send("POST", "auth/token/renew-self", token, null);
+        if (response.status() == 400 || response.status() == 403) {
+            logger.debug("{}", response.failureMessage("renew the token"));
+            return Optional.empty();
+        }
+        if (!response.isSuccess()) {
+            throw response.failure("renew the token");
+        }
+        return Optional.of(OpenBaoLeases.seconds(object(response.json(), "auth"), "lease_duration"));
     }
 
     /**

@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -50,6 +51,7 @@ import org.openhab.core.secrets.PlatformKeyException;
 import org.openhab.core.secrets.PlatformSecureStorage;
 import org.openhab.core.secrets.Secret;
 import org.openhab.core.secrets.SecretProviderException;
+import org.openhab.core.secrets.SecretShape;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
 
@@ -350,10 +352,14 @@ class OpenBaoProviderTest {
     }
 
     @Test
-    void embeddedModeWithoutItsEnvironmentIsUnavailable() {
+    void embeddedModeWithoutItsEnvironmentIsUnavailable() throws Exception {
         Map<String, Object> properties = new HashMap<>();
         properties.put("mode", "embedded");
-        assertTrue(reason(provider(properties)).contains("Embedded mode is not available"));
+        OpenBaoProvider provider = provider(properties);
+        assertTrue(reason(provider).contains("Embedded mode is not available"));
+        // embedded mode has no engine that creates logins
+        assertEquals(Set.of(), provider.getLeasedShapes());
+        assertEquals(Optional.empty(), provider.get("lease:database/creds/iot"));
     }
 
     @Test
@@ -524,5 +530,22 @@ class OpenBaoProviderTest {
         assertNull(server.secret("openhab/garage"));
         Ciphertext ciphertext = provider.encrypt("pw".toCharArray(), "thing:1/password");
         assertEquals("pw", new String(provider.decrypt(ciphertext, "thing:1/password")));
+    }
+
+    @Test
+    void leasesEndWhenTheProviderStops() throws Exception {
+        storeSecretId(FakeOpenBao.SECRET_ID);
+        OpenBaoProvider provider = provider(properties());
+
+        assertEquals(Set.of(SecretShape.LOGIN, SecretShape.FIELDS), provider.getLeasedShapes());
+        try (Secret secret = provider.get("lease:database/creds/iot").orElseThrow()) {
+            assertTrue(provider.renew(secret.getLease().orElseThrow()).isPresent());
+        }
+        assertEquals(Optional.empty(), provider.get("lease:secret/data/openhab/router"));
+        assertEquals(1, server.leases.size());
+
+        provider.deactivate();
+
+        assertEquals(0, server.leases.size());
     }
 }

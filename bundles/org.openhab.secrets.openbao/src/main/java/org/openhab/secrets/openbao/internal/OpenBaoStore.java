@@ -17,6 +17,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -26,12 +27,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.secrets.DecryptionException;
 import org.openhab.core.secrets.Secret;
 import org.openhab.core.secrets.SecretInfo;
+import org.openhab.core.secrets.SecretLease;
 import org.openhab.secrets.openbao.internal.OpenBaoClient.Response;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,7 +46,8 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 
 /**
- * Reads and writes secrets in the KV version 2 engine, and encrypts and decrypts with the Transit engine.
+ * Reads and writes secrets in the KV version 2 engine, reads logins with a lease, and encrypts and decrypts with the
+ * Transit engine.
  *
  * @author Christopher Smith - Initial contribution
  */
@@ -51,14 +56,19 @@ class OpenBaoStore {
 
     // OpenBao has no limit, but a deeper tree under the prefix is a mistake rather than a layout
     private static final int MAX_LIST_DEPTH = 16;
+    // these change with time, and last_password is the password before the current one
+    private static final Set<String> FIXED_LOGIN_METADATA = Set.of("ttl", "last_vault_rotation", "last_password",
+            "rotation_period", "rotation_schedule", "rotation_window", "rotation_statements");
 
     private final Logger logger = LoggerFactory.getLogger(OpenBaoStore.class);
 
     private final OpenBaoClient client;
     private final AppRoleTokens tokens;
     private final OpenBaoSettings settings;
+    private final OpenBaoLeases leases;
 
-    OpenBaoStore(OpenBaoClient client, AppRoleTokens tokens, OpenBaoSettings settings) {
+    OpenBaoStore(OpenBaoClient client, AppRoleTokens tokens, OpenBaoSettings settings, Clock clock) {
+        this.leases = new OpenBaoLeases(client, tokens, clock);
         this.client = client;
         this.tokens = tokens;
         this.settings = settings;
@@ -89,11 +99,49 @@ class OpenBaoStore {
         if (!response.isSuccess()) {
             throw response.failure("read the secret '" + name.path() + "'");
         }
-        return response.data().get("data") instanceof JsonObject fields ? Optional.of(toSecret(fields))
+        return response.data().get("data") instanceof JsonObject fields ? Optional.of(toSecret(fields, null))
                 : Optional.empty();
     }
 
-    private static Secret toSecret(JsonObject fields) {
+    /**
+     * Reads a login with a lease. OpenBao creates a new login for each call, unless the role has a permanent one.
+     *
+     * @return the login, or an empty {@link Optional} if OpenBao has no such role
+     */
+    Optional<Secret> get(LeasePath path) throws OpenBaoException {
+        if (!path.fixed()) {
+            return leases.create(path);
+        }
+        Response response = call("GET", path.path(), null, OpenBaoClient.CONTENT_TYPE_JSON, Map.of());
+        if (OpenBaoLeases.isUnknownRole(response)) {
+            return Optional.empty();
+        }
+        if (!response.isSuccess()) {
+            throw response.failure("read the login '" + path.path() + "'");
+        }
+        JsonObject fields = response.data();
+        // the login has no lease in OpenBao, but it stops working when OpenBao changes the password
+        SecretLease lease = new SecretLease("", OpenBaoLeases.seconds(fields, "ttl"), false);
+        FIXED_LOGIN_METADATA.forEach(fields::remove);
+        return Optional.of(toSecret(fields, lease));
+    }
+
+    Optional<SecretLease> renew(SecretLease lease) throws OpenBaoException {
+        return leases.renew(lease);
+    }
+
+    void release(SecretLease lease) {
+        leases.release(lease);
+    }
+
+    /**
+     * Ends all leases.
+     */
+    void close(ExecutorService executor) {
+        leases.close(executor);
+    }
+
+    static Secret toSecret(JsonObject fields, @Nullable SecretLease lease) {
         Map<String, char[]> values = new HashMap<>();
         fields.entrySet().forEach(entry -> {
             JsonElement value = entry.getValue();
@@ -102,7 +150,7 @@ class OpenBaoStore {
                         (value.isJsonPrimitive() ? value.getAsString() : value.toString()).toCharArray());
             }
         });
-        return new Secret(values);
+        return new Secret(values, lease);
     }
 
     /**
@@ -198,9 +246,6 @@ class OpenBaoStore {
     }
 
     /**
-     * Deletes a secret with all its versions, or only a field if the name selects one.
-     */
-    /**
      * Sets the password of a person who logs in to the web UI of the embedded server, and creates the user if needed.
      * The user gets the policy for people, see {@link EmbeddedOpenBao#peoplePolicy(OpenBaoSettings)}.
      */
@@ -223,6 +268,9 @@ class OpenBaoStore {
         }
     }
 
+    /**
+     * Deletes a secret with all its versions, or only a field if the name selects one.
+     */
     void remove(SecretName name) throws OpenBaoException {
         Response response;
         String field = name.field();

@@ -45,7 +45,8 @@ import com.sun.net.httpserver.HttpServer;
 
 /**
  * A small stand-in for the OpenBao API: AppRole login, response unwrapping, KV version 2 under <code>secret/</code>
- * and Transit under <code>transit/</code> with a derived key.
+ * and Transit under <code>transit/</code> with a derived key. The role <code>database/creds/iot</code> creates logins
+ * with a lease, and <code>database/static-creds/fixed</code> has one permanent login.
  *
  * @author Christopher Smith - Initial contribution
  */
@@ -67,6 +68,13 @@ class FakeOpenBao implements AutoCloseable {
     private final AtomicInteger requests = new AtomicInteger();
     private final AtomicInteger revoked = new AtomicInteger();
     private final AtomicInteger tokenCounter = new AtomicInteger();
+
+    /** The open leases, with the token that each of them ends with */
+    final Map<String, String> leases = new ConcurrentHashMap<>();
+    private final AtomicInteger leaseCounter = new AtomicInteger();
+    volatile long databaseLeaseSeconds = 600;
+    volatile long renewedTokenSeconds = 3600;
+    volatile JsonObject fixedLogin = new JsonObject();
 
     volatile boolean sealed;
     volatile long leaseSeconds = 3600;
@@ -196,8 +204,39 @@ class FakeOpenBao implements AutoCloseable {
             }
             if ("auth/token/revoke-self".equals(path) && "POST".equals(method)) {
                 tokens.remove(token);
+                leases.values().removeIf(token::equals);
                 revoked.incrementAndGet();
                 respond(exchange, 204, null);
+            } else if ("auth/token/renew-self".equals(path) && "POST".equals(method)) {
+                JsonObject auth = new JsonObject();
+                auth.addProperty("client_token", token);
+                auth.addProperty("lease_duration", renewedTokenSeconds);
+                JsonObject response = new JsonObject();
+                response.add("auth", auth);
+                respond(exchange, 200, response);
+            } else if ("sys/leases/renew".equals(path) && "POST".equals(method)) {
+                String id = body == null ? null : text(body, "lease_id");
+                if (id == null || !leases.containsKey(id)) {
+                    respond(exchange, 400, error("lease not found"));
+                } else {
+                    respond(exchange, 200, lease(id));
+                }
+            } else if ("database/creds/iot".equals(path) && "GET".equals(method)) {
+                int number = leaseCounter.incrementAndGet();
+                String id = "database/creds/iot/" + number;
+                leases.put(id, token);
+                JsonObject response = lease(id);
+                JsonObject data = new JsonObject();
+                data.addProperty("username", "v-iot-" + number);
+                data.addProperty("password", "pw-" + number);
+                response.add("data", data);
+                respond(exchange, 200, response);
+            } else if ("database/creds/nolease".equals(path)) {
+                respond(exchange, 200, withData(new JsonObject()));
+            } else if (path.startsWith("database/creds/")) {
+                respond(exchange, 400, error("unknown role: " + path.substring("database/creds/".length())));
+            } else if ("database/static-creds/fixed".equals(path) && "GET".equals(method)) {
+                respond(exchange, 200, withData(fixedLogin));
             } else if (path.startsWith("secret/data/")) {
                 kvData(exchange, method, path.substring("secret/data/".length()), body);
             } else if (path.startsWith("secret/metadata/")) {
@@ -210,6 +249,14 @@ class FakeOpenBao implements AutoCloseable {
                 respond(exchange, 404, error("no handler for route"));
             }
         }
+    }
+
+    private JsonObject lease(String id) {
+        JsonObject response = new JsonObject();
+        response.addProperty("lease_id", id);
+        response.addProperty("lease_duration", databaseLeaseSeconds);
+        response.addProperty("renewable", true);
+        return response;
     }
 
     private void login(HttpExchange exchange, @Nullable JsonObject body) throws IOException {

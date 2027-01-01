@@ -19,11 +19,18 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -35,6 +42,8 @@ import org.junit.jupiter.api.Test;
 import org.openhab.core.secrets.DecryptionException;
 import org.openhab.core.secrets.Secret;
 import org.openhab.core.secrets.SecretInfo;
+import org.openhab.core.secrets.SecretLease;
+import org.openhab.core.secrets.SecretShape;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
@@ -92,15 +101,20 @@ class OpenBaoStoreTest {
         server.close();
     }
 
-    private OpenBaoStore store(@Nullable String namespace) {
+    private OpenBaoConfiguration configuration() {
         OpenBaoConfiguration config = new OpenBaoConfiguration();
         config.url = server.uri().toString();
         config.roleId = FakeOpenBao.ROLE_ID;
+        return config;
+    }
+
+    private OpenBaoStore store(@Nullable String namespace) {
+        OpenBaoConfiguration config = configuration();
         config.namespace = namespace == null ? "" : namespace;
         OpenBaoSettings settings = OpenBaoSettings.of(config);
         OpenBaoClient client = new OpenBaoClient(httpClient, settings.serverUri(), settings.namespace());
         return new OpenBaoStore(client, new AppRoleTokens(client, FakeOpenBao.ROLE_ID, FakeOpenBao.SECRET_ID, clock),
-                settings);
+                settings, clock);
     }
 
     private static Optional<String> read(OpenBaoStore store, String name) throws OpenBaoException {
@@ -336,5 +350,164 @@ class OpenBaoStoreTest {
         assertThrows(OpenBaoException.class, tokens::token);
         server.sealed = false;
         assertNotNull(tokens.token());
+    }
+
+    private static final LeasePath IOT = LeasePath.parse("lease:database/creds/iot");
+
+    private static String field(Secret secret, String name) {
+        return new String(secret.get(name).orElseThrow());
+    }
+
+    @Test
+    void aLoginWithALeaseHasItsOwnToken() throws Exception {
+        store.login();
+        Secret first = store.get(IOT).orElseThrow();
+        Secret second = store.get(IOT).orElseThrow();
+
+        assertEquals(SecretShape.LOGIN, first.getShape());
+        assertEquals("v-iot-1", field(first, "username"));
+        assertEquals("pw-1", field(first, "password"));
+        assertEquals(new SecretLease("database/creds/iot/1", Duration.ofMinutes(10), true),
+                first.getLease().orElseThrow());
+        assertEquals(3, server.logins());
+
+        // the lease of the other login stays
+        store.release(first.getLease().orElseThrow());
+        assertEquals(Set.of("database/creds/iot/2"), server.leases.keySet());
+        assertEquals(Optional.empty(), store.renew(first.getLease().orElseThrow()));
+        assertTrue(store.renew(second.getLease().orElseThrow()).isPresent());
+    }
+
+    @Test
+    void aLeaseIsNotLongerThanItsToken() throws Exception {
+        server.leaseSeconds = 300;
+        SecretLease lease = store.get(IOT).orElseThrow().getLease().orElseThrow();
+        assertEquals(Duration.ofMinutes(5), lease.duration());
+
+        clock.advance(Duration.ofMinutes(4));
+        server.renewedTokenSeconds = 300;
+        assertEquals(Duration.ofMinutes(5), store.renew(lease).orElseThrow().duration());
+
+        clock.advance(Duration.ofMinutes(4));
+        server.renewedTokenSeconds = 120;
+        assertEquals(Duration.ofMinutes(2), store.renew(lease).orElseThrow().duration());
+    }
+
+    @Test
+    void aTokenWithoutAnEndDoesNotLimitALease() throws Exception {
+        server.leaseSeconds = 0;
+        SecretLease lease = store.get(IOT).orElseThrow().getLease().orElseThrow();
+
+        assertEquals(Duration.ofMinutes(10), lease.duration());
+        assertEquals(Duration.ofMinutes(10), store.renew(lease).orElseThrow().duration());
+    }
+
+    @Test
+    void aLeaseThatOpenBaoEndedIsNotRenewed() throws Exception {
+        SecretLease lease = store.get(IOT).orElseThrow().getLease().orElseThrow();
+        server.revokeTokens();
+        assertEquals(Optional.empty(), store.renew(lease));
+
+        SecretLease other = store.get(IOT).orElseThrow().getLease().orElseThrow();
+        server.leases.clear();
+        assertEquals(Optional.empty(), store.renew(other));
+    }
+
+    @Test
+    void anOutageIsNotTheEndOfALease() throws Exception {
+        SecretLease lease = store.get(IOT).orElseThrow().getLease().orElseThrow();
+        server.sealed = true;
+        assertThrows(OpenBaoException.class, () -> store.renew(lease));
+
+        server.sealed = false;
+        assertTrue(store.renew(lease).isPresent());
+    }
+
+    @Test
+    void aFailedLoginLeavesNoToken() throws Exception {
+        assertEquals(Optional.empty(), store.get(LeasePath.parse("lease:database/creds/other")));
+        assertEquals(1, server.revoked());
+        assertEquals(Optional.empty(), store.get(LeasePath.parse("lease:rabbitmq/creds/other")));
+        assertEquals(2, server.revoked());
+
+        server.forbid("database/creds/iot");
+        OpenBaoException e = assertThrows(OpenBaoException.class, () -> store.get(IOT));
+        assertEquals(403, e.getStatus());
+        assertEquals(3, server.revoked());
+
+        assertThrows(OpenBaoException.class, () -> store.get(LeasePath.parse("lease:database/creds/nolease")));
+        assertEquals(4, server.revoked());
+    }
+
+    @Test
+    void tokensOfEndedLeasesAreRevoked() throws Exception {
+        store.get(IOT);
+        clock.advance(Duration.ofMinutes(10));
+
+        store.get(IOT);
+
+        assertEquals(1, server.revoked());
+    }
+
+    @Test
+    void closeEndsAllLeases() throws Exception {
+        store.get(IOT);
+        store.get(IOT);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            store.close(executor);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        assertEquals(Set.of(), server.leases.keySet());
+        assertThrows(OpenBaoException.class, () -> store.get(IOT));
+        assertEquals(Set.of(), server.leases.keySet());
+    }
+
+    @Test
+    void aRefusedLoginForALeaseIsNotRepeated() throws Exception {
+        OpenBaoSettings settings = OpenBaoSettings.of(configuration());
+        OpenBaoClient client = new OpenBaoClient(httpClient, settings.serverUri(), null);
+        OpenBaoStore refused = new OpenBaoStore(client, new AppRoleTokens(client, FakeOpenBao.ROLE_ID, "wrong", clock),
+                settings, clock);
+
+        ExecutorService executor = Executors.newFixedThreadPool(8);
+        try {
+            List<Callable<Optional<Secret>>> calls = Collections.nCopies(8, () -> refused.get(IOT));
+            for (Future<Optional<Secret>> result : executor.invokeAll(calls, 20, TimeUnit.SECONDS)) {
+                assertThrows(ExecutionException.class, result::get);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        for (int i = 0; i < 3; i++) {
+            assertThrows(OpenBaoException.class, () -> refused.get(IOT));
+            assertThrows(OpenBaoException.class, refused::login);
+        }
+
+        assertEquals(1, server.logins());
+    }
+
+    @Test
+    void aFixedLoginEndsWithItsPassword() throws Exception {
+        JsonObject login = new JsonObject();
+        login.addProperty("username", "fixed");
+        login.addProperty("password", "pw");
+        login.addProperty("last_password", "old");
+        login.addProperty("ttl", 90);
+        login.addProperty("rotation_period", 3600);
+        login.addProperty("last_vault_rotation", "2027-01-01T00:00:00Z");
+        server.fixedLogin = login;
+
+        try (Secret secret = store.get(LeasePath.parse("lease:database/static-creds/fixed")).orElseThrow()) {
+            assertEquals(Set.of("username", "password"), secret.getFieldNames());
+            assertEquals("pw", field(secret, "password"));
+            assertEquals(new SecretLease("", Duration.ofSeconds(90), false), secret.getLease().orElseThrow());
+        }
+        assertEquals(0, server.leases.size());
+
+        login.remove("ttl");
+        assertThrows(OpenBaoException.class, () -> store.get(LeasePath.parse("lease:database/static-creds/fixed")));
     }
 }

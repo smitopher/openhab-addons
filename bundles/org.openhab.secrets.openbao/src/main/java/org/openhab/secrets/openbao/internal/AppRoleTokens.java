@@ -19,6 +19,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -46,6 +48,7 @@ class AppRoleTokens {
     private final String roleId;
     private final String secretId;
     private final Clock clock;
+    private final Lock newTokenLock = new ReentrantLock();
 
     private @Nullable Token token;
     private @Nullable Instant refreshAt;
@@ -73,10 +76,7 @@ class AppRoleTokens {
             if (current != null && (refresh == null || clock.instant().isBefore(refresh))) {
                 return current.value();
             }
-            OpenBaoException refused = refusal;
-            if (refused != null && clock.instant().isBefore(refusedUntil)) {
-                throw new OpenBaoException(refused.getStatus(), String.valueOf(refused.getMessage()));
-            }
+            requireNotRefused(clock.instant());
             pending = login;
             if (pending == null) {
                 pending = new CompletableFuture<>();
@@ -88,6 +88,45 @@ class AppRoleTokens {
             login(pending);
         }
         return await(pending).value();
+    }
+
+    /**
+     * Logs in for a token that only the caller uses and revokes. OpenBao ends a token together with its leases, so the
+     * shared token cannot have any.
+     *
+     * @return the token
+     * @throws OpenBaoException if the login fails, or if OpenBao refused the last login a short time ago
+     */
+    Token newToken() throws OpenBaoException {
+        // one login at a time, because several refused logins at once would lock the role
+        newTokenLock.lock();
+        try {
+            Instant start = clock.instant();
+            synchronized (this) {
+                requireNotRefused(start);
+            }
+            try {
+                return client.login(roleId, secretId);
+            } catch (OpenBaoException e) {
+                if (e.isLoginRefused()) {
+                    synchronized (this) {
+                        refusal = e;
+                        refusedUntil = start.plus(REFUSED_WAIT);
+                    }
+                }
+                throw e;
+            }
+        } finally {
+            newTokenLock.unlock();
+        }
+    }
+
+    // the caller holds the lock
+    private void requireNotRefused(Instant now) throws OpenBaoException {
+        OpenBaoException refused = refusal;
+        if (refused != null && now.isBefore(refusedUntil)) {
+            throw new OpenBaoException(refused.getStatus(), String.valueOf(refused.getMessage()));
+        }
     }
 
     /**

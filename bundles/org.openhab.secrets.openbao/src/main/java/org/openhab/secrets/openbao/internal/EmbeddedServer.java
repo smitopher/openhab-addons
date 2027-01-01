@@ -289,7 +289,7 @@ class EmbeddedServer {
             OpenBaoClient client = openBao.client();
             OpenBaoStore store = new OpenBaoStore(client,
                     new AppRoleTokens(client, credentials.roleId(), credentials.secretId(), clock),
-                    settings.withRoleId(credentials.roleId()));
+                    settings.withRoleId(credentials.roleId()), clock);
             synchronized (this) {
                 // the server may have stopped during the setup
                 if (stopped || started != generation) {

@@ -64,6 +64,7 @@ import org.openhab.core.secrets.PlatformKeyException;
 import org.openhab.core.secrets.PlatformSecureStorage;
 import org.openhab.core.secrets.Secret;
 import org.openhab.core.secrets.SecretInfo;
+import org.openhab.core.secrets.SecretLease;
 import org.openhab.core.secrets.SecretProvider;
 import org.openhab.core.secrets.SecretProviderException;
 import org.openhab.core.secrets.SecretShape;
@@ -297,9 +298,14 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider, SecretStore
      * Stops the enrollment and the HTTP client. The provider then refuses every request.
      */
     void deactivate() {
+        State last;
         synchronized (this) {
             active = false;
+            last = state;
             state = new Unavailable("The OpenBao add-on is stopped");
+        }
+        if (last instanceof Ready ready) {
+            ready.store().close(executor);
         }
         EmbeddedServer server = embedded;
         if (server != null) {
@@ -333,15 +339,39 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider, SecretStore
     }
 
     @Override
+    public Set<SecretShape> getLeasedShapes() {
+        // the embedded server has no engine that creates logins. A database can also give a certificate to a user.
+        return embeddedMode ? Set.of() : Set.of(SecretShape.LOGIN, SecretShape.FIELDS);
+    }
+
+    @Override
     public Optional<Secret> get(String name) throws SecretProviderException {
         SecretName parsed;
         try {
+            if (name.startsWith(LeasePath.PREFIX)) {
+                LeasePath path = LeasePath.parse(name);
+                if (embeddedMode) {
+                    throw new IllegalArgumentException(
+                            "The secret '" + name + "' needs the external mode of the OpenBao add-on.");
+                }
+                return store().get(path);
+            }
             parsed = SecretName.parse(name);
         } catch (IllegalArgumentException e) {
             logger.debug("{}", e.getMessage());
             return Optional.empty();
         }
         return store().get(parsed);
+    }
+
+    @Override
+    public Optional<SecretLease> renew(SecretLease lease) throws SecretProviderException {
+        return store().renew(lease);
+    }
+
+    @Override
+    public void release(SecretLease lease) throws SecretProviderException {
+        store().release(lease);
     }
 
     @Override
@@ -535,7 +565,7 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider, SecretStore
             Arrays.fill(bytes, (byte) 0);
         }
         return new Ready(
-                new OpenBaoStore(client, new AppRoleTokens(client, checked.roleId(), secretId, clock), checked));
+                new OpenBaoStore(client, new AppRoleTokens(client, checked.roleId(), secretId, clock), checked, clock));
     }
 
     private void enroll(OpenBaoClient client, OpenBaoSettings checked, Clock clock, String wrappingToken) {

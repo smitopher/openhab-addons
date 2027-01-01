@@ -284,6 +284,54 @@ A reference names a secret under the prefix:
 - A name with other characters, such as a space, never resolves. openHAB reports it as a missing secret.
 - Write a secret with the OpenBao CLI, for example `bao kv put -mount=secret openhab/router value=…`, or with the web UI of OpenBao.
 
+### Logins That OpenBao Creates
+
+In external mode, OpenBao can create a login for openHAB in a database, an LDAP server or RabbitMQ.
+The login ends by itself, so nobody has to change its password.
+OpenBao ships the database and RabbitMQ engines, but the LDAP engine is a plugin that you install on the server. openHAB was not tested with the LDAP engine.
+Write `lease:` and the path of the credentials after the provider id:
+
+| Reference                                                   | Reads                                                                       |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `${SECRET:openbao/lease:database/creds/iot#username}`       | the user name of a new login from the role `iot` of the database engine     |
+| `${SECRET:openbao/lease:database/creds/iot#password}`       | the password of the same login                                              |
+| `${SECRET:openbao/lease:database/static-creds/iot#password}` | the current password of a permanent login that the database engine rotates |
+| `${SECRET:openbao/lease:ldap/static-cred/iot#password}`     | the same for the LDAP engine                                                |
+
+- All references to one path share one login. openHAB keeps it only in memory.
+- openHAB renews a login in time. When OpenBao does not extend it any more, openHAB gets a new login and restarts the Things that use it.
+  These Things are offline for a moment, so give the role a long `max_ttl`, for example 30 days.
+- After a permanent login gets a new password, openHAB reads it within a few seconds and restarts the Things that use it.
+  If you rotate the password by hand before its time, disable these Things, wait for more than a minute, and enable them again.
+- openHAB ends a login about a minute after the last Thing stops using it, and also when openHAB stops.
+
+This example creates logins in PostgreSQL.
+The user `openbao` in PostgreSQL needs the right to create roles, and the role `iot_users` has the rights that openHAB needs.
+
+```shell
+bao secrets enable database
+bao write database/config/home plugin_name=postgresql-database-plugin allowed_roles=iot \
+  connection_url='postgresql://{{username}}:{{password}}@db.example.org:5432/iot' username=openbao password=…
+bao write database/roles/iot db_name=home default_ttl=1h max_ttl=720h \
+  creation_statements="CREATE ROLE \"{{name}}\" LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' IN ROLE iot_users;"
+```
+
+Add the path to the policy of openHAB, next to the paths in [Configure OpenBao](#configure-openbao):
+
+```hcl
+path "database/creds/iot" {
+  capabilities = ["read"]
+}
+```
+
+OpenBao ends a login together with the token that created it.
+With the AppRole above, each login therefore ends after 4 hours, the `token_max_ttl`.
+Set a `token_period` instead, so that openHAB can renew its tokens:
+
+```shell
+bao write auth/approle/role/openhab token_policies=openhab token_period=1h secret_id_num_uses=0
+```
+
 ### `${ENCRYPTED:}` Values
 
 An encrypted value is bound to one parameter of one Thing or channel.
@@ -337,7 +385,7 @@ To see a value, sign in to the web UI of OpenBao as a person, with your own poli
 
 - openHAB logs in only with an AppRole. TLS certificate authentication with a key in hardware needs a core API that does not exist yet.
 - The wrapping token is stored in plaintext in the settings until openHAB uses it, usually for a few seconds. It works only once and expires after its `wrap-ttl`.
-- openHAB reads a secret when a Thing is initialized. A changed secret reaches the Thing when the Thing is initialized again.
-- The add-on supports only the KV version 2 and Transit engines.
+- openHAB reads a secret when a Thing is initialized. A changed secret reaches the Thing when the Thing is initialized again. Only the logins that OpenBao creates or rotates reach a running Thing.
+- The add-on supports the KV version 2 and Transit engines, and in external mode the logins of the database, LDAP and RabbitMQ engines.
 - Embedded mode cannot yet restore its data on other hardware with the recovery key.
 - Embedded mode runs one OpenBao server for openHAB. A person signs in with a password only, because embedded mode has no MFA yet.
