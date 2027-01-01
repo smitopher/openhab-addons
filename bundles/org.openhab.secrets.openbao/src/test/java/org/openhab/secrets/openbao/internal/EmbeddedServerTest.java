@@ -45,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.openhab.core.secrets.Secret;
 import org.openhab.secrets.openbao.internal.EmbeddedKeyTest.MemoryStorage;
 
 import com.google.gson.JsonObject;
@@ -170,6 +171,12 @@ class EmbeddedServerTest {
         return recorder;
     }
 
+    private static String password(OpenBaoStore store, SecretName name) throws OpenBaoException {
+        try (Secret secret = store.get(name).orElseThrow()) {
+            return new String(secret.get("password").orElseThrow());
+        }
+    }
+
     @Test
     void firstStartSetsUpOpenBaoAndLaterStartsUnsealIt() throws Exception {
         MemoryStorage storage = new MemoryStorage(true);
@@ -177,8 +184,8 @@ class EmbeddedServerTest {
         OpenBaoStore store = first.awaitReady();
         assertTrue(first.announced.get(START_SECONDS, TimeUnit.SECONDS), "announced after ready, without the lock");
         SecretName name = SecretName.parse("test/router#password");
-        store.put(name, "hunter2".toCharArray());
-        assertEquals("hunter2", new String(store.get(name).orElseThrow()));
+        store.putField(name, "hunter2".toCharArray());
+        assertEquals("hunter2", password(store, name));
         String ciphertext = store.encrypt("pin".toCharArray(), "hue:bridge:1/password");
         assertEquals("pin", new String(store.decrypt(ciphertext, "hue:bridge:1/password")));
 
@@ -204,7 +211,7 @@ class EmbeddedServerTest {
         running.stop();
         Recorder second = start(storage);
         OpenBaoStore unsealed = second.awaitReady();
-        assertEquals("hunter2", new String(unsealed.get(name).orElseThrow()));
+        assertEquals("hunter2", password(unsealed, name));
         assertEquals("pin", new String(unsealed.decrypt(ciphertext, "hue:bridge:1/password")));
         assertFalse(second.unavailable.isDone(), second.lastReason);
     }
@@ -225,7 +232,7 @@ class EmbeddedServerTest {
         Recorder second = start(storage);
         OpenBaoStore store = second.awaitReady();
         assertFalse(second.unavailable.isDone(), second.lastReason);
-        store.put(SecretName.parse("test/router#password"), "hunter2".toCharArray());
+        store.putField(SecretName.parse("test/router#password"), "hunter2".toCharArray());
         assertTrue(Objects.requireNonNull(server).takeRecoveryKey().isPresent());
         assertFalse(Files.exists(openbao.resolve(EmbeddedOpenBao.MARKER_FILE)));
     }
@@ -235,14 +242,14 @@ class EmbeddedServerTest {
         MemoryStorage storage = new MemoryStorage(true);
         OpenBaoStore store = start(storage).awaitReady();
         SecretName name = SecretName.parse("test/router#password");
-        store.put(name, "hunter2".toCharArray());
+        store.putField(name, "hunter2".toCharArray());
         EmbeddedServer first = Objects.requireNonNull(server);
         String recoveryKey = first.takeRecoveryKey().orElseThrow();
         first.stop();
         Files.createFile(folder.resolve("openbao").resolve(EmbeddedOpenBao.MARKER_FILE));
 
         OpenBaoStore again = start(storage).awaitReady();
-        assertEquals("hunter2", new String(again.get(name).orElseThrow()));
+        assertEquals("hunter2", password(again, name));
         assertEquals(recoveryKey, Objects.requireNonNull(server).takeRecoveryKey().orElseThrow());
     }
 
@@ -333,7 +340,7 @@ class EmbeddedServerTest {
         Recorder recorder = start(storage);
         OpenBaoStore store = recorder.awaitReady();
         SecretName name = SecretName.parse("test/router#password");
-        store.put(name, "hunter2".toCharArray());
+        store.putField(name, "hunter2".toCharArray());
         byte[] oldKey = Objects.requireNonNull(storage.values.get(EmbeddedKey.STORAGE_NAME)).clone();
         EmbeddedServer running = Objects.requireNonNull(server);
         assertTrue(running.takeRecoveryKey().isPresent());
@@ -345,8 +352,8 @@ class EmbeddedServerTest {
         assertTrue(empty.get(name).isEmpty());
         assertFalse(Arrays.equals(oldKey, storage.values.get(EmbeddedKey.STORAGE_NAME)));
         assertTrue(running.takeRecoveryKey().isPresent(), "the new server has a new recovery key");
-        empty.put(name, "correct-horse".toCharArray());
-        assertEquals("correct-horse", new String(empty.get(name).orElseThrow()));
+        empty.putField(name, "correct-horse".toCharArray());
+        assertEquals("correct-horse", password(empty, name));
     }
 
     @Test

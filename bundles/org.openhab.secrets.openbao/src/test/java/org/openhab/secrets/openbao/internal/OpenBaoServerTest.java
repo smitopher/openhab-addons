@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -44,8 +45,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.openhab.core.secrets.Ciphertext;
 import org.openhab.core.secrets.DecryptionException;
 import org.openhab.core.secrets.PlatformSecureStorage;
+import org.openhab.core.secrets.Secret;
 import org.openhab.core.secrets.SecretInfo;
 import org.openhab.secrets.openbao.internal.OpenBaoClient.Response;
 import org.osgi.service.cm.Configuration;
@@ -228,20 +231,24 @@ class OpenBaoServerTest {
 
         OpenBaoProvider bao = start(properties, configurationAdmin);
         assertTrue(bao.get("test/router").isEmpty());
-        bao.put("test/router", "s3cret".toCharArray());
-        bao.put("test/router#user", "admin".toCharArray());
-        assertEquals("s3cret", new String(bao.get("test/router").orElseThrow()));
-        assertEquals("admin", new String(bao.get("test/router#user").orElseThrow()));
+        bao.putField("test/router", "s3cret".toCharArray());
+        bao.putField("test/router#user", "admin".toCharArray());
+        try (Secret secret = bao.get("test/router").orElseThrow()) {
+            assertEquals("s3cret", new String(secret.get().orElseThrow()));
+            assertEquals("admin", new String(secret.get("user").orElseThrow()));
+        }
         List<SecretInfo> secrets = List.copyOf(bao.list());
         assertTrue(secrets.stream().anyMatch(info -> "test/router".equals(info.name()) && info.lastModified() != null),
                 secrets.toString());
         bao.remove("test/router#user");
-        assertTrue(bao.get("test/router#user").isEmpty());
+        try (Secret secret = bao.get("test/router").orElseThrow()) {
+            assertEquals(Set.of("value"), secret.getFieldNames());
+        }
         bao.remove("test/router");
         assertTrue(bao.get("test/router").isEmpty());
 
-        String ciphertext = bao.encrypt("pässwörd".toCharArray(), "hue:bridge:1/password");
-        assertTrue(ciphertext.matches("vault:v[0-9]+:.+"), ciphertext);
+        Ciphertext ciphertext = bao.encrypt("pässwörd".toCharArray(), "hue:bridge:1/password");
+        assertTrue(ciphertext.text().matches("vault:v[0-9]+:.+"), ciphertext.text());
         assertEquals("pässwörd", new String(bao.decrypt(ciphertext, "hue:bridge:1/password")));
         assertThrows(DecryptionException.class, () -> bao.decrypt(ciphertext, "hue:bridge:2/password"));
 

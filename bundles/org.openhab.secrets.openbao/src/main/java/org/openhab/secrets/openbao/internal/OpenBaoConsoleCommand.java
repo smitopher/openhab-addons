@@ -153,7 +153,7 @@ class OpenBaoConsoleCommand extends AbstractConsoleCommandExtension {
             return;
         }
         try {
-            provider.put(name, value);
+            provider.putField(name, value);
         } finally {
             Arrays.fill(value, '\0');
         }
@@ -218,7 +218,7 @@ class OpenBaoConsoleCommand extends AbstractConsoleCommandExtension {
         }
         String ciphertext;
         try {
-            ciphertext = provider.encrypt(value, uid + "/" + parameter);
+            ciphertext = provider.encrypt(value, uid + "/" + parameter).text();
         } finally {
             Arrays.fill(value, '\0');
         }

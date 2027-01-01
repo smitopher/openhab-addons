@@ -27,6 +27,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.io.console.Console;
+import org.openhab.core.secrets.Ciphertext;
 import org.openhab.core.secrets.SecretInfo;
 
 /**
@@ -116,7 +117,7 @@ class OpenBaoConsoleCommandTest {
     void putStoresAMatchingValueWithHiddenInput() throws Exception {
         ScriptedConsole console = new ScriptedConsole("hunter2", "hunter2");
         command.execute(new String[] { "put", "home/router#password" }, console);
-        verify(provider).put(eq("home/router#password"), any(char[].class));
+        verify(provider).putField(eq("home/router#password"), any(char[].class));
         assertEquals(List.of('*', '*'), console.masks);
         assertTrue(console.output().contains("${SECRET:openbao/home/router#password}"), console.output());
         assertFalse(console.output().contains("hunter2"));
@@ -128,7 +129,7 @@ class OpenBaoConsoleCommandTest {
         command.execute(new String[] { "put", "router" }, different);
         ScriptedConsole empty = new ScriptedConsole("", "");
         command.execute(new String[] { "put", "router" }, empty);
-        verify(provider, never()).put(anyString(), any(char[].class));
+        verify(provider, never()).putField(anyString(), any(char[].class));
         assertTrue(different.output().contains("differ"), different.output());
         assertTrue(empty.output().contains("empty"), empty.output());
     }
@@ -138,12 +139,13 @@ class OpenBaoConsoleCommandTest {
         ScriptedConsole console = new ScriptedConsole();
         command.execute(new String[] { "put", "../router" }, console);
         assertTrue(console.masks.isEmpty());
-        verify(provider, never()).put(anyString(), any(char[].class));
+        verify(provider, never()).putField(anyString(), any(char[].class));
     }
 
     @Test
     void encryptBindsTheValueToTheParameter() throws Exception {
-        when(provider.encrypt(any(char[].class), eq("hue:bridge:1/password"))).thenReturn("vault:v1:abc");
+        when(provider.encrypt(any(char[].class), eq("hue:bridge:1/password")))
+                .thenReturn(new Ciphertext("vault:v1:abc"));
         ScriptedConsole console = new ScriptedConsole("pin", "pin");
         command.execute(new String[] { "encrypt", "hue:bridge:1", "password" }, console);
         assertTrue(console.output().contains("${ENCRYPTED:openbao/vault:v1:abc}"), console.output());

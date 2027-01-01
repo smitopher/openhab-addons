@@ -276,7 +276,9 @@ A reference names a secret under the prefix:
 | `${SECRET:openbao/router}`               | the same as `${SECRET:router}`, with the provider named |
 | `${SECRET:openbao/home/router#password}` | the field `password` of `secret/openhab/home/router`    |
 
-- A reference without `#` reads the field `value`.
+- A reference without `#` reads the field `value`, or the only field of a secret that has one field.
+- A field that holds a JSON object or a list resolves to its JSON text.
+- A user name and its password belong in one secret with the fields `username` and `password`. A certificate and its key use `certificate`, `private_key` and optionally `ca_chain`.
 - Names have path segments of letters, digits, `.`, `_` and `-`, separated by `/`.
 - openHAB reads the text before the first `/` as the provider id. A name with a `/` therefore needs the provider id, for example `${SECRET:openbao/home/router}`. Without it, openHAB looks for a provider named `home`.
 - A name with other characters, such as a space, never resolves. openHAB reports it as a missing secret.

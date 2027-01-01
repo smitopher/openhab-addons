@@ -44,9 +44,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.openhab.core.secrets.Ciphertext;
 import org.openhab.core.secrets.EncryptionKeyState;
 import org.openhab.core.secrets.PlatformKeyException;
 import org.openhab.core.secrets.PlatformSecureStorage;
+import org.openhab.core.secrets.Secret;
 import org.openhab.core.secrets.SecretProviderException;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
@@ -169,13 +171,19 @@ class OpenBaoProviderTest {
         return String.valueOf(e.getMessage());
     }
 
+    private static String value(OpenBaoProvider provider, String name) throws SecretProviderException {
+        try (Secret secret = provider.get(name).orElseThrow()) {
+            return new String(secret.get().orElseThrow());
+        }
+    }
+
     @Test
     void storedSecretIdIsUsedForTheLogin() throws Exception {
         storeSecretId(FakeOpenBao.SECRET_ID + "\n");
         OpenBaoProvider provider = provider(properties());
         assertEquals("openbao", provider.getId());
         assertTrue(provider.isWritable());
-        assertEquals("s3cret", new String(provider.get("router").orElseThrow()));
+        assertEquals("s3cret", value(provider, "router"));
         assertEquals(Optional.of(URI.create(server.uri() + "/ui/")), provider.getManagementUrl());
         verify(storage, never()).store(anyString(), any());
     }
@@ -185,7 +193,7 @@ class OpenBaoProviderTest {
         storeSecretId(FakeOpenBao.SECRET_ID);
         OpenBaoProvider provider = provider(properties());
         assertTrue(provider.get("../router").isEmpty());
-        assertThrows(IllegalArgumentException.class, () -> provider.put("../router", "x".toCharArray()));
+        assertThrows(IllegalArgumentException.class, () -> provider.putField("../router", "x".toCharArray()));
         assertThrows(IllegalArgumentException.class, () -> provider.remove("a//b"));
     }
 
@@ -233,7 +241,7 @@ class OpenBaoProviderTest {
     void externalModeHasNoRecoveryKeyResetOrUsers() throws Exception {
         storeSecretId(FakeOpenBao.SECRET_ID);
         OpenBaoProvider provider = provider(properties());
-        assertEquals("s3cret", new String(provider.get("router").orElseThrow()));
+        assertEquals("s3cret", value(provider, "router"));
         assertThrows(EmbeddedException.class, provider::takeRecoveryKey);
         assertThrows(EmbeddedException.class, provider::reset);
         assertThrows(SecretProviderException.class, () -> provider.setUserPassword("alice", "x".toCharArray()));
@@ -362,7 +370,7 @@ class OpenBaoProviderTest {
         for (String pem : List.of(CA_PEM, CA_PEM.replace("\n", ""), CA_PEM.replace("\n", " "))) {
             Map<String, Object> properties = properties();
             properties.put("caCertificate", pem);
-            assertEquals("s3cret", new String(provider(properties).get("router").orElseThrow()));
+            assertEquals("s3cret", value(provider(properties), "router"));
         }
     }
 
@@ -379,7 +387,7 @@ class OpenBaoProviderTest {
                     return client;
                 });
         providers.add(provider);
-        assertEquals("s3cret", new String(provider.get("router").orElseThrow()));
+        assertEquals("s3cret", value(provider, "router"));
     }
 
     @Test
@@ -445,7 +453,7 @@ class OpenBaoProviderTest {
 
         OpenBaoProvider provider = provider(properties);
 
-        assertEquals("s3cret", new String(provider.get("router").orElseThrow()));
+        assertEquals("s3cret", value(provider, "router"));
         verify(storage, never()).store(anyString(), any());
         verify(configuration, never()).update(any());
     }
@@ -509,12 +517,12 @@ class OpenBaoProviderTest {
     void writesAndEncryptionGoThroughTheStore() throws Exception {
         storeSecretId(FakeOpenBao.SECRET_ID);
         OpenBaoProvider provider = provider(properties());
-        provider.put("garage#code", "1234".toCharArray());
+        provider.putField("garage#code", "1234".toCharArray());
         assertEquals(new JsonPrimitive("1234"), Objects.requireNonNull(server.secret("openhab/garage")).get("code"));
         assertEquals(List.of("garage", "router"), provider.list().stream().map(info -> info.name()).sorted().toList());
         provider.remove("garage");
         assertNull(server.secret("openhab/garage"));
-        String ciphertext = provider.encrypt("pw".toCharArray(), "thing:1/password");
+        Ciphertext ciphertext = provider.encrypt("pw".toCharArray(), "thing:1/password");
         assertEquals("pw", new String(provider.decrypt(ciphertext, "thing:1/password")));
     }
 }

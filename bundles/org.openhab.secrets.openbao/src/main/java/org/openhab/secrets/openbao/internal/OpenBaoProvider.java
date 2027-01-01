@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -56,13 +57,16 @@ import org.openhab.core.OpenHAB;
 import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.io.net.http.HttpClientFactory;
+import org.openhab.core.secrets.Ciphertext;
 import org.openhab.core.secrets.EncryptionKeyState;
 import org.openhab.core.secrets.EncryptionProvider;
 import org.openhab.core.secrets.PlatformKeyException;
 import org.openhab.core.secrets.PlatformSecureStorage;
+import org.openhab.core.secrets.Secret;
 import org.openhab.core.secrets.SecretInfo;
 import org.openhab.core.secrets.SecretProvider;
 import org.openhab.core.secrets.SecretProviderException;
+import org.openhab.core.secrets.SecretShape;
 import org.openhab.core.secrets.SecretStoreUserManager;
 import org.openhab.core.secrets.SystemdCredentialSetup;
 import org.osgi.service.cm.ConfigurationAdmin;
@@ -323,7 +327,13 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider, SecretStore
     }
 
     @Override
-    public Optional<char[]> get(String name) throws SecretProviderException {
+    public Set<SecretShape> getShapes() {
+        // the KV engine stores any fields
+        return Set.of(SecretShape.VALUE, SecretShape.LOGIN, SecretShape.KEY_PAIR, SecretShape.FIELDS);
+    }
+
+    @Override
+    public Optional<Secret> get(String name) throws SecretProviderException {
         SecretName parsed;
         try {
             parsed = SecretName.parse(name);
@@ -345,8 +355,19 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider, SecretStore
     }
 
     @Override
-    public void put(String name, char[] value) throws SecretProviderException {
-        store().put(SecretName.parse(name), value);
+    public void put(String name, Secret secret) throws SecretProviderException {
+        store().put(SecretName.parse(name), secret);
+    }
+
+    /**
+     * Sets a field of a secret, and keeps its other fields.
+     *
+     * @param name the name, optionally with a field after <code>#</code>. Without a field, this sets the field
+     *            <code>value</code>.
+     * @param value the value. The caller clears the array after the call.
+     */
+    void putField(String name, char[] value) throws SecretProviderException {
+        store().putField(SecretName.parse(name), value);
     }
 
     @Override
@@ -470,13 +491,13 @@ class OpenBaoProvider implements SecretProvider, EncryptionProvider, SecretStore
     }
 
     @Override
-    public String encrypt(char[] plaintext, String context) throws SecretProviderException {
-        return store().encrypt(plaintext, context);
+    public Ciphertext encrypt(char[] plaintext, String context) throws SecretProviderException {
+        return new Ciphertext(store().encrypt(plaintext, context));
     }
 
     @Override
-    public char[] decrypt(String ciphertext, String context) throws SecretProviderException {
-        return store().decrypt(ciphertext, context);
+    public char[] decrypt(Ciphertext ciphertext, String context) throws SecretProviderException {
+        return store().decrypt(ciphertext.text(), context);
     }
 
     private OpenBaoStore store() throws SecretProviderException {

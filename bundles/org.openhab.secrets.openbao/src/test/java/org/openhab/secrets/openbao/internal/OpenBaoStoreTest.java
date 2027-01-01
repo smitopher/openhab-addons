@@ -33,9 +33,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.secrets.DecryptionException;
+import org.openhab.core.secrets.Secret;
 import org.openhab.core.secrets.SecretInfo;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 
@@ -101,24 +103,40 @@ class OpenBaoStoreTest {
                 settings);
     }
 
-    private static String text(Optional<char[]> value) {
-        return new String(value.orElseThrow());
+    private static Optional<String> read(OpenBaoStore store, String name) throws OpenBaoException {
+        SecretName parsed = SecretName.parse(name);
+        String field = parsed.field();
+        Optional<Secret> found = store.get(parsed);
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        try (Secret secret = found.get()) {
+            return (field == null ? secret.get() : secret.get(field)).map(String::new);
+        }
+    }
+
+    private static String text(OpenBaoStore store, String name) throws OpenBaoException {
+        return read(store, name).orElseThrow();
     }
 
     @Test
     void getReadsTheValueField() throws Exception {
         server.putSecret("openhab/home/router", Map.of("value", "s3cret", "password", "pw"));
-        assertEquals("s3cret", text(store.get(SecretName.parse("home/router"))));
-        assertEquals("pw", text(store.get(SecretName.parse("home/router#password"))));
+        assertEquals("s3cret", text(store, "home/router"));
+        assertEquals("pw", text(store, "home/router#password"));
     }
 
     @Test
-    void getReturnsEmptyForMissingSecretFieldOrNonTextValue() throws Exception {
-        server.putRawSecret("openhab/complex", Map.of("value", new JsonObject(), "n", new JsonPrimitive(42)));
-        assertTrue(store.get(SecretName.parse("missing")).isEmpty());
-        assertTrue(store.get(SecretName.parse("complex#absent")).isEmpty());
-        assertTrue(store.get(SecretName.parse("complex")).isEmpty());
-        assertEquals("42", text(store.get(SecretName.parse("complex#n"))));
+    void getReadsAllFieldsAndKeepsJsonAsText() throws Exception {
+        JsonObject object = new JsonObject();
+        object.addProperty("a", 1);
+        server.putRawSecret("openhab/complex",
+                Map.of("value", object, "n", new JsonPrimitive(42), "gone", JsonNull.INSTANCE));
+        assertTrue(read(store, "missing").isEmpty());
+        assertTrue(read(store, "complex#absent").isEmpty());
+        assertTrue(read(store, "complex#gone").isEmpty());
+        assertEquals("{\"a\":1}", text(store, "complex"));
+        assertEquals("42", text(store, "complex#n"));
     }
 
     @Test
@@ -139,7 +157,7 @@ class OpenBaoStoreTest {
     @Test
     void redirectIsNotFollowed() throws Exception {
         try (FakeOpenBao other = new FakeOpenBao()) {
-            store.get(SecretName.parse("router"));
+            read(store, "router");
             server.redirectTo = other.uri();
             OpenBaoException e = assertThrows(OpenBaoException.class, () -> store.get(SecretName.parse("router")));
             assertEquals(307, e.getStatus());
@@ -160,9 +178,9 @@ class OpenBaoStoreTest {
     @Test
     void revokedTokenIsReplacedByANewLogin() throws Exception {
         server.putSecret("openhab/router", Map.of("value", "x"));
-        assertEquals("x", text(store.get(SecretName.parse("router"))));
+        assertEquals("x", text(store, "router"));
         server.revokeTokens();
-        assertEquals("x", text(store.get(SecretName.parse("router"))));
+        assertEquals("x", text(store, "router"));
         assertEquals(2, server.logins());
     }
 
@@ -170,12 +188,12 @@ class OpenBaoStoreTest {
     void tokenIsReusedUntilThreeQuartersOfTheLease() throws Exception {
         server.leaseSeconds = 100;
         server.putSecret("openhab/router", Map.of("value", "x"));
-        store.get(SecretName.parse("router"));
+        read(store, "router");
         clock.advance(Duration.ofSeconds(74));
-        store.get(SecretName.parse("router"));
+        read(store, "router");
         assertEquals(1, server.logins());
         clock.advance(Duration.ofSeconds(1));
-        store.get(SecretName.parse("router"));
+        read(store, "router");
         assertEquals(2, server.logins());
     }
 
@@ -184,10 +202,8 @@ class OpenBaoStoreTest {
         server.putSecret("openhab/router", Map.of("value", "x"));
         CountDownLatch gate = new CountDownLatch(1);
         server.loginGate = gate;
-        CompletableFuture<String> first = CompletableFuture
-                .supplyAsync(() -> getQuietly(store, SecretName.parse("router")));
-        CompletableFuture<String> second = CompletableFuture
-                .supplyAsync(() -> getQuietly(store, SecretName.parse("router")));
+        CompletableFuture<String> first = CompletableFuture.supplyAsync(() -> getQuietly(store, "router"));
+        CompletableFuture<String> second = CompletableFuture.supplyAsync(() -> getQuietly(store, "router"));
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (server.loginArrivals() == 0 && System.nanoTime() < deadline) {
             Thread.sleep(10);
@@ -201,9 +217,9 @@ class OpenBaoStoreTest {
         assertEquals(1, server.logins());
     }
 
-    private static String getQuietly(OpenBaoStore store, SecretName name) {
+    private static String getQuietly(OpenBaoStore store, String name) {
         try {
-            return text(store.get(name));
+            return text(store, name);
         } catch (OpenBaoException e) {
             throw new IllegalStateException(e);
         }
@@ -212,7 +228,7 @@ class OpenBaoStoreTest {
     @Test
     void namespaceIsSent() throws Exception {
         OpenBaoStore inNamespace = store("team/home");
-        inNamespace.get(SecretName.parse("router"));
+        read(inNamespace, "router");
         assertEquals(List.of("team/home", "team/home"), server.namespaces());
     }
 
@@ -234,12 +250,22 @@ class OpenBaoStoreTest {
 
     @Test
     void putCreatesASecretAndKeepsOtherFields() throws Exception {
-        store.put(SecretName.parse("router"), "first".toCharArray());
+        store.putField(SecretName.parse("router"), "first".toCharArray());
         assertEquals(new JsonPrimitive("first"), field("openhab/router", "value"));
         server.putSecret("openhab/router", Map.of("value", "first", "user", "admin"));
-        store.put(SecretName.parse("router#password"), "pw".toCharArray());
+        store.putField(SecretName.parse("router#password"), "pw".toCharArray());
         assertEquals(new JsonPrimitive("admin"), field("openhab/router", "user"));
         assertEquals(new JsonPrimitive("pw"), field("openhab/router", "password"));
+    }
+
+    @Test
+    void putReplacesTheWholeSecret() throws Exception {
+        server.putSecret("openhab/router", Map.of("value", "old"));
+        try (Secret login = Secret.ofLogin("iot".toCharArray(), "pw".toCharArray())) {
+            store.put(SecretName.parse("router"), login);
+        }
+        assertEquals(Map.of("username", new JsonPrimitive("iot"), "password", new JsonPrimitive("pw")),
+                server.secret("openhab/router"));
     }
 
     @Test

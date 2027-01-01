@@ -22,6 +22,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,6 +30,7 @@ import java.util.Optional;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.secrets.DecryptionException;
+import org.openhab.core.secrets.Secret;
 import org.openhab.core.secrets.SecretInfo;
 import org.openhab.secrets.openbao.internal.OpenBaoClient.Response;
 import org.slf4j.Logger;
@@ -74,11 +76,12 @@ class OpenBaoStore {
     }
 
     /**
-     * Reads a field of a secret.
+     * Reads a secret with all its fields. An object or a list in a field becomes JSON text.
      *
-     * @return the value, or an empty {@link Optional} if the secret or the field does not exist
+     * @param name the name. A selected field is ignored.
+     * @return the secret, or an empty {@link Optional} if it does not exist
      */
-    Optional<char[]> get(SecretName name) throws OpenBaoException {
+    Optional<Secret> get(SecretName name) throws OpenBaoException {
         Response response = call("GET", dataPath(name), null, OpenBaoClient.CONTENT_TYPE_JSON, Map.of());
         if (response.status() == 404) {
             return Optional.empty();
@@ -86,19 +89,20 @@ class OpenBaoStore {
         if (!response.isSuccess()) {
             throw response.failure("read the secret '" + name.path() + "'");
         }
-        JsonElement data = response.data().get("data");
-        if (!(data instanceof JsonObject fields)) {
-            return Optional.empty();
-        }
-        JsonElement value = fields.get(name.fieldOrDefault());
-        if (value == null || !value.isJsonPrimitive()) {
-            if (value != null && !value.isJsonNull()) {
-                logger.debug("The field '{}' of the secret '{}' is not a text value", name.fieldOrDefault(),
-                        name.path());
+        return response.data().get("data") instanceof JsonObject fields ? Optional.of(toSecret(fields))
+                : Optional.empty();
+    }
+
+    private static Secret toSecret(JsonObject fields) {
+        Map<String, char[]> values = new HashMap<>();
+        fields.entrySet().forEach(entry -> {
+            JsonElement value = entry.getValue();
+            if (!value.isJsonNull()) {
+                values.put(entry.getKey(),
+                        (value.isJsonPrimitive() ? value.getAsString() : value.toString()).toCharArray());
             }
-            return Optional.empty();
-        }
-        return Optional.of(value.getAsString().toCharArray());
+        });
+        return new Secret(values);
     }
 
     /**
@@ -160,9 +164,26 @@ class OpenBaoStore {
     }
 
     /**
+     * Creates a secret, or replaces it with all its fields.
+     */
+    void put(SecretName name, Secret secret) throws OpenBaoException {
+        JsonObject fields = new JsonObject();
+        secret.getFieldNames().forEach(field -> secret.get(field).ifPresent(value -> {
+            fields.addProperty(field, new String(value));
+            Arrays.fill(value, '\0');
+        }));
+        JsonObject body = new JsonObject();
+        body.add("data", fields);
+        Response response = call("POST", dataPath(name), body, OpenBaoClient.CONTENT_TYPE_JSON, Map.of());
+        if (!response.isSuccess()) {
+            throw response.failure("write the secret '" + name.path() + "'");
+        }
+    }
+
+    /**
      * Sets a field of a secret, and keeps its other fields. Creates the secret if it does not exist.
      */
-    void put(SecretName name, char[] value) throws OpenBaoException {
+    void putField(SecretName name, char[] value) throws OpenBaoException {
         JsonObject fields = new JsonObject();
         fields.addProperty(name.fieldOrDefault(), new String(value));
         JsonObject body = new JsonObject();
